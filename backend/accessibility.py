@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import urllib.error
 import urllib.request
@@ -38,7 +39,16 @@ from backend.exporters import (
     join_inline_fragments,
 )
 
-OLLAMA_BASE_URL = "http://127.0.0.1:11434"
+def _resolve_ollama_base_url() -> str:
+    raw = (os.environ.get("OLLAMA_HOST") or "http://127.0.0.1:11434").strip().rstrip("/")
+    if not raw.startswith(("http://", "https://")):
+        raw = f"http://{raw}"
+    # Map 0.0.0.0 bind address to loopback client target
+    raw = raw.replace("://0.0.0.0", "://127.0.0.1")
+    return raw
+
+
+OLLAMA_BASE_URL = _resolve_ollama_base_url()
 _LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 CHART_CLASS_NAMES = {
@@ -186,9 +196,14 @@ def has_raw_latex_in_alt(alt: str) -> bool:
     return bool(re.search(r"\\(?:frac|sqrt|int|sum|begin|vec|lambda|alpha|beta|theta|rightarrow|leq|geq)\b", alt))
 
 
-def detect_local_vision_models(timeout: float = 0.45) -> list[dict[str, Any]]:
-    """Query local Ollama daemon for vision-capable models suitable for figure enrichment."""
-    req = urllib.request.Request(f"{OLLAMA_BASE_URL}/api/tags", method="GET")
+def detect_local_vision_models(timeout: float = 2.5) -> list[dict[str, Any]]:
+    """Query local Ollama daemon for vision-capable models suitable for figure/crop enrichment.
+
+    Uses a 2.5s timeout so swapped-out Ollama daemons on 8 GB Macs have time to wake up,
+    while closed loopback ports still fail instantaneously via TCP RST.
+    """
+    base_url = _resolve_ollama_base_url()
+    req = urllib.request.Request(f"{base_url}/api/tags", method="GET")
     try:
         with _LOCAL_OPENER.open(req, timeout=timeout) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
@@ -199,7 +214,12 @@ def detect_local_vision_models(timeout: float = 0.45) -> list[dict[str, Any]]:
     for entry in payload.get("models") or []:
         name = str(entry.get("name") or "").strip()
         low = name.lower()
-        if not name or not any(h in low for h in _VISION_MODEL_HINTS):
+        families = [str(f).lower() for f in ((entry.get("details") or {}).get("families") or [])]
+        has_vision_family = any(
+            ("clip" in f or "vl" in f or "vision" in f or "mllama" in f or "qwen35" in f)
+            for f in families
+        )
+        if not name or not (has_vision_family or any(h in low for h in _VISION_MODEL_HINTS)):
             continue
         size_bytes = int(entry.get("size") or 0)
         size_gb = round(size_bytes / (1024**3), 2) if size_bytes else None

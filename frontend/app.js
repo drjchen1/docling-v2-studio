@@ -366,12 +366,15 @@ async function loadRuntimeInfo() {
     state.info = info;
 
     const hw = info.hardware;
+    const vms = info.vision_models || [];
     const parts = [`Docling ${hw.docling_version}`];
     if (hw.is_apple_silicon) parts.push('Apple Silicon');
     if (hw.has_mlx) parts.push('MLX ready');
+    if (vms.length > 0) parts.push(`Ollama (${vms.length} VLM${vms.length === 1 ? '' : 's'})`);
     if (hw.ram_gb) parts.push(`${hw.ram_gb} GB RAM`);
     el.runtimeMeta.textContent = parts.join(' · ');
 
+    const prevPipe = el.pipelineSelect.value;
     el.pipelineSelect.replaceChildren();
     for (const pipe of info.pipelines) {
       const opt = document.createElement('option');
@@ -379,12 +382,20 @@ async function loadRuntimeInfo() {
       opt.textContent = `${pipe.name} (${pipe.ram_hint})`;
       el.pipelineSelect.appendChild(opt);
     }
-    populateVisionModelSelects(info.vision_models || []);
+    if (prevPipe && Array.from(el.pipelineSelect.options).some((o) => o.value === prevPipe)) {
+      el.pipelineSelect.value = prevPipe;
+    }
+    populateVisionModelSelects(vms);
     updatePipelineOptionsVisibility();
   } catch (err) {
     el.runtimeMeta.textContent = 'Backend unreachable';
     showError(`Could not reach Docling v2 backend: ${err.message}`);
   }
+}
+
+async function refreshVisionModelsIfEmpty() {
+  if ((state.info?.vision_models || []).length > 0) return;
+  await loadRuntimeInfo();
 }
 
 function populateVisionModelSelects(visionModels) {
@@ -551,6 +562,15 @@ function boxColorVar(category) {
 function loadJobIntoView(job) {
   state.job = job;
   state.currentPageIndex = 0;
+  if (!(state.info?.vision_models || []).length) {
+    refreshVisionModelsIfEmpty().then(() => {
+      if (state.job === job) {
+        renderWcagAudit();
+        renderStatsAndFigures();
+        renderEditorBlocks();
+      }
+    });
+  }
 
   document.title = `${job.filename} — Docling v2 Studio`;
   el.currentFilename.textContent = job.filename;
@@ -1891,7 +1911,10 @@ function wireEvents() {
   el.enrichAllFiguresBtn?.addEventListener('click', () => runFigureEnrichment());
   el.wcagAutofixBtn?.addEventListener('click', runWcagAutofix);
 
-  el.openOptionsBtn.addEventListener('click', () => el.optionsDialog.showModal());
+  el.openOptionsBtn.addEventListener('click', async () => {
+    await refreshVisionModelsIfEmpty();
+    el.optionsDialog.showModal();
+  });
   el.openCorpusBtn.addEventListener('click', () => {
     refreshCorpus();
     el.corpusDialog.showModal();
