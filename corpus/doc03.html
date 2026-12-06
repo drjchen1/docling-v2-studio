@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>doc03: Gaussian Elimination, Rank &amp; Null Space — Docling v2 Handwriting Corpus</title>
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['\\(', '\\)']],
+        displayMath: [['\\[', '\\]']]
+      }
+    };
+  </script>
+  <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+  <style>
+    :root {
+      color-scheme: light;
+      --fg: #111827;
+      --muted: #4b5563;
+      --border: #d1d5db;
+      --accent: #1d4ed8;
+      --surface: #f9fafb;
+    }
+    body {
+      margin: 0;
+      padding: 1.5rem 1.25rem 3rem;
+      background: #f3f4f6;
+      color: var(--fg);
+      font: 15px/1.65 "Georgia", "Times New Roman", serif;
+    }
+    .sheet {
+      max-width: 780px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 2rem 2.4rem 2.6rem;
+      box-shadow: 0 2px 12px rgb(0 0 0 / 0.06);
+    }
+    .sheet-nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 1rem;
+      font: 13px/1.4 system-ui, -apple-system, sans-serif;
+    }
+    .sheet-nav a {
+      color: var(--accent);
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .badge {
+      display: inline-block;
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+      font: 600 12px/1.3 system-ui, sans-serif;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .badge-holdout {
+      border-color: #b45309;
+      background: #fef3c7;
+      color: #92400e;
+    }
+    .badge-train {
+      border-color: #1d4ed8;
+      background: #eff6ff;
+      color: #1e40af;
+    }
+    header.doc-head {
+      border-bottom: 2px solid var(--fg);
+      padding-bottom: 0.65rem;
+      margin-bottom: 1.4rem;
+    }
+    header.doc-head h1 {
+      margin: 0.35rem 0 0.2rem;
+      font-size: 1.55rem;
+      line-height: 1.25;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    .meta-line {
+      margin: 0;
+      font: 13px/1.4 system-ui, -apple-system, sans-serif;
+      color: var(--muted);
+    }
+    h2 {
+      margin: 1.35rem 0 0.45rem;
+      font: 700 1.08rem/1.3 system-ui, -apple-system, sans-serif;
+      color: #111827;
+    }
+    p, li { margin: 0.5rem 0; }
+    .graph-box {
+      margin: 1.25rem auto;
+      padding: 0.85rem 1rem 0.65rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #fcfcfd;
+      text-align: center;
+    }
+    .math-graph {
+      max-width: 100%;
+      height: auto;
+      display: block;
+      margin: 0 auto;
+      color: #111827;
+    }
+    figcaption {
+      margin-top: 0.45rem;
+      font: 13px/1.4 system-ui, -apple-system, sans-serif;
+      color: var(--muted);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1rem 0;
+      font: 13.5px/1.45 system-ui, -apple-system, sans-serif;
+    }
+    caption {
+      text-align: left;
+      font-weight: 600;
+      margin-bottom: 0.35rem;
+      color: var(--muted);
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 0.45rem 0.65rem;
+      text-align: left;
+    }
+    th { background: var(--surface); }
+    .note {
+      padding: 0.6rem 0.85rem;
+      border-left: 3px solid var(--accent);
+      background: #f8fafc;
+      font-size: 0.94rem;
+    }
+    .page-break {
+      margin: 1.6rem 0;
+      border-top: 1px dashed #cbd5e1;
+      position: relative;
+    }
+    .page-break::after {
+      content: "Suggested Page 2";
+      position: absolute;
+      top: -0.65rem;
+      right: 0;
+      background: #fff;
+      padding: 0 0.4rem;
+      font: 11px system-ui, sans-serif;
+      color: #6b7280;
+    }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .sheet { border: 0; box-shadow: none; padding: 0.4in; max-width: none; }
+      .sheet-nav { display: none; }
+      .page-break { border: 0; page-break-before: always; break-before: page; margin: 0; }
+      .page-break::after { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <nav class="sheet-nav" aria-label="Corpus navigation">
+      <a href="/corpus">← All 10 Corpus Documents</a>
+      <div>
+        <button type="button" onclick="window.print()" style="cursor:pointer;padding:4px 10px;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;font:600 12px system-ui;">Print / Save PDF</button>
+      </div>
+    </nav>
+    <header class="doc-head">
+      <span class="badge badge-train">doc03 · Train</span>
+      <span class="badge">Linear Algebra</span>
+      <span class="badge">2 page(s) · 1 graph(s)</span>
+      <h1>Gaussian Elimination, Rank &amp; Null Space</h1>
+      <p class="meta-line">Handwriting stress test: 3x4 augmented matrices, row operation arrows, parametric vector solutions, Rank-Nullity</p>
+    </header>
+    <main>
+      <h2>1. Row Reduction of an Augmented System</h2>
+<p>Solve the linear system \(A\mathbf{x} = \mathbf{b}\) using elementary row operations:</p>
+\[
+  \left[\begin{array}{cccc|c}
+    1 & 2 & -1 & 3 & 4 \\
+    2 & 4 & -1 & 7 & 9 \\
+    -1 & -2 & 2 & -2 & -3
+  \end{array}\right]
+  \xrightarrow{\substack{R_2 \leftarrow R_2 - 2R_1 \\ R_3 \leftarrow R_3 + R_1}}
+  \left[\begin{array}{cccc|c}
+    1 & 2 & -1 & 3 & 4 \\
+    0 & 0 & 1 & 1 & 1 \\
+    0 & 0 & 1 & 1 & 1
+  \end{array}\right]
+  \xrightarrow{\substack{R_3 \leftarrow R_3 - R_2 \\ R_1 \leftarrow R_1 + R_2}}
+  \left[\begin{array}{cccc|c}
+    1 & 2 & 0 & 4 & 5 \\
+    0 & 0 & 1 & 1 & 1 \\
+    0 & 0 & 0 & 0 & 0
+  \end{array}\right].
+\]
+
+<h2>2. Parametric Vector Form &amp; Rank-Nullity</h2>
+<p>The pivot variables are \(x_1, x_3\) and the free variables are \(x_2 = s\), \(x_4 = t\) with \(s, t \in \mathbb{R}\). Thus:</p>
+\[
+  \mathbf{x} =
+  \begin{bmatrix} 5 \\ 0 \\ 1 \\ 0 \end{bmatrix}
+  + s \begin{bmatrix} -2 \\ 1 \\ 0 \\ 0 \end{bmatrix}
+  + t \begin{bmatrix} -4 \\ 0 \\ -1 \\ 1 \end{bmatrix}.
+\]
+<ul>
+  <li><strong>Rank:</strong> \(\operatorname{rank}(A) = 2\) (two pivots, columns 1 and 3 form a basis for \(\operatorname{Col}(A)\)).</li>
+  <li><strong>Nullity:</strong> \(\dim \operatorname{Nul}(A) = 2\), spanned by \((-2, 1, 0, 0)^T\) and \((-4, 0, -1, 1)^T\).</li>
+  <li><strong>Rank-Nullity Check:</strong> \(\operatorname{rank}(A) + \operatorname{nullity}(A) = 2 + 2 = 4 = n\).</li>
+</ul>
+
+<div class="page-break"></div>
+
+<h2>3. Orthogonality of Fundamental Subspaces (2D Illustration)</h2>
+<p>For the rank-1 matrix \(B = \begin{bmatrix} 2 & 1 \\ 4 & 2 \end{bmatrix}\), every vector \(\mathbf{n} \in \operatorname{Nul}(B)\) satisfies \(2n_1 + n_2 = 0\), so \(\operatorname{Row}(B) \perp \operatorname{Nul}(B)\).</p>
+
+<figure class="graph-box">
+  <svg class="math-graph" viewBox="0 0 400 215" role="img" aria-label="Row space and orthogonal null space lines in R^2"><title>Row space and orthogonal null space lines in R^2</title>
+    <defs>
+      <marker id="arr3a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8"/>
+      </marker>
+      <marker id="arr3b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+      </marker>
+    </defs>
+    <line x1="35" y1="115" x2="365" y2="115" stroke="currentColor" stroke-width="1.3"/>
+    <line x1="200" y1="200" x2="200" y2="20" stroke="currentColor" stroke-width="1.3"/>
+    <text x="370" y="119" font-size="13" font-style="italic" fill="currentColor">x₁</text>
+    <text x="206" y="25" font-size="13" font-style="italic" fill="currentColor">x₂</text>
+    <!-- Row space line y = x/2 -->
+    <line x1="60" y1="185" x2="340" y2="45" stroke="#1d4ed8" stroke-width="1.8" stroke-dasharray="5,4"/>
+    <line x1="200" y1="115" x2="290" y2="70" stroke="#1d4ed8" stroke-width="2.5" marker-end="url(#arr3a)"/>
+    <!-- Null space line y = -2x -->
+    <line x1="158" y1="31" x2="242" y2="199" stroke="#047857" stroke-width="1.8" stroke-dasharray="5,4"/>
+    <line x1="200" y1="115" x2="172" y2="59" stroke="#047857" stroke-width="2.5" marker-end="url(#arr3b)"/>
+    <!-- Right-angle symbol -->
+    <path d="M 211 109 L 205 98 L 194 104" fill="none" stroke="currentColor" stroke-width="1.3"/>
+    <text x="294" y="64" font-size="12" fill="#1d4ed8">r = (2, 1) ∈ Row(A)</text>
+    <text x="58" y="54" font-size="12" fill="#047857">n = (−1, 2) ∈ Nul(A)</text>
+    <text x="242" y="190" font-size="11" fill="currentColor">Row(A) ⊥ Nul(A)</text>
+    </svg>
+  <figcaption>Figure 1: Orthogonal complement geometry \(\operatorname{Row}(B) \perp \operatorname{Nul}(B)\) in \(\mathbb{R}^2\).</figcaption>
+</figure>
+    </main>
+  </div>
+</body>
+</html>

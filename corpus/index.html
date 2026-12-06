@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Handwriting Calibration Corpus (10 Docs) — Docling v2 Studio</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7fb;
+      --surface: #ffffff;
+      --fg: #141821;
+      --muted: #4b5565;
+      --border: #d1d5db;
+      --accent: #1d4ed8;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1218;
+        --surface: #171b24;
+        --fg: #eef2f8;
+        --muted: #a6b0c3;
+        --border: #334155;
+        --accent: #60a5fa;
+      }
+    }
+    body {
+      margin: 0;
+      padding: 1.75rem 1.25rem 3.5rem;
+      background: var(--bg);
+      color: var(--fg);
+      font: 15px/1.55 system-ui, -apple-system, sans-serif;
+    }
+    main { max-width: 960px; margin: 0 auto; }
+    .top { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1rem; }
+    h1 { margin: 0; font-size: 1.5rem; }
+    a { color: var(--accent); }
+    .lead { color: var(--muted); margin: 0.35rem 0 1.4rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 0.9rem; }
+    .card {
+      display: flex;
+      flex-direction: column;
+      gap: 0.4rem;
+      padding: 1rem 1.1rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      text-decoration: none;
+      color: inherit;
+    }
+    .card:hover { border-color: var(--accent); }
+    .card-top { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 12px; font-weight: 700; }
+    .tag-train { color: #1d4ed8; }
+    .tag-holdout { color: #b45309; }
+    .card h2 { margin: 0.1rem 0 0; font-size: 1rem; line-height: 1.3; }
+    .card p { margin: 0; font-size: 0.84rem; color: var(--muted); }
+    .card-meta { font-size: 0.78rem; color: var(--muted); margin-top: auto; padding-top: 0.4rem; }
+    .tips {
+      margin-top: 1.8rem;
+      padding: 1rem 1.2rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 0.88rem;
+    }
+    .tips h2 { margin: 0 0 0.5rem; font-size: 1rem; }
+    .tips ul { margin: 0; padding-left: 1.25rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="top">
+      <h1>Docling v2 Handwriting Calibration Corpus (10 Documents)</h1>
+      <a href="/">← Open Docling v2 Studio</a>
+    </div>
+    <p class="lead">
+      Copy these 10 reference sheets by hand (including the graphs), scan or export them as PDFs/images,
+      convert them in Docling v2 Studio, and save your edited ground truth in the <strong>Ground Truth Editor</strong> tab.
+      <strong>8 documents</strong> are designated for training and <strong>2 documents (doc09–doc10)</strong> are held out strictly for unbiased evaluation.
+    </p>
+    <div class="grid">
+      <a class="card" href="/corpus/doc01.html"><div class="card-top"><span>DOC01 · Calculus I/II</span><span class="tag-train">Train</span></div><h2>Fundamental Theorem of Calculus &amp; Substitution</h2><p>Inline math in prose, definite integrals, u-substitution, boxed final answer, area graph</p><div class="card-meta">1 page(s) · 1 graph(s)</div></a>
+      <a class="card" href="/corpus/doc02.html"><div class="card-top"><span>DOC02 · Calculus II/III</span><span class="tag-train">Train</span></div><h2>Taylor Series &amp; Multivariable Gradient</h2><p>Infinite sums, factorials, partial derivatives, gradient vector, contour graph</p><div class="card-meta">2 page(s) · 2 graph(s)</div></a>
+      <a class="card" href="/corpus/doc03.html"><div class="card-top"><span>DOC03 · Linear Algebra</span><span class="tag-train">Train</span></div><h2>Gaussian Elimination, Rank &amp; Null Space</h2><p>3x4 augmented matrices, row operation arrows, parametric vector solutions, Rank-Nullity</p><div class="card-meta">2 page(s) · 1 graph(s)</div></a>
+      <a class="card" href="/corpus/doc04.html"><div class="card-top"><span>DOC04 · Linear Algebra</span><span class="tag-train">Train</span></div><h2>Eigenvalues, Eigenvectors &amp; Diagonalization</h2><p>Determinants, Greek lambda, 2x2 matrices, P D P^-1, structured summary table</p><div class="card-meta">2 page(s) · 1 graph(s)</div></a>
+      <a class="card" href="/corpus/doc05.html"><div class="card-top"><span>DOC05 · ODE</span><span class="tag-train">Train</span></div><h2>First-Order Linear &amp; Logistic ODEs</h2><p>Integrating factor, initial value problem, separable logistic ODE, S-curve graph</p><div class="card-meta">1 page(s) · 1 graph(s)</div></a>
+      <a class="card" href="/corpus/doc06.html"><div class="card-top"><span>DOC06 · ODE</span><span class="tag-train">Train</span></div><h2>Second-Order Damped Oscillators &amp; Phase Portrait</h2><p>Characteristic equation, piecewise/cases classification, Greek alpha/omega, 2 graphs</p><div class="card-meta">2 page(s) · 2 graph(s)</div></a>
+      <a class="card" href="/corpus/doc07.html"><div class="card-top"><span>DOC07 · PDE</span><span class="tag-train">Train</span></div><h2>Fourier Series &amp; Gibbs Phenomenon</h2><p>Piecewise function, trigonometric orthogonality, Fourier integrals, odd-index sum, square wave graph</p><div class="card-meta">2 page(s) · 1 graph(s)</div></a>
+      <a class="card" href="/corpus/doc08.html"><div class="card-top"><span>DOC08 · PDE</span><span class="tag-train">Train</span></div><h2>1D Heat Equation via Separation of Variables</h2><p>Partial derivatives u_t = alpha^2 u_xx, separation constant, BVP eigenvalues, 2 PDE diagrams</p><div class="card-meta">2 page(s) · 2 graph(s)</div></a>
+      <a class="card" href="/corpus/doc09.html"><div class="card-top"><span>DOC09 · ODE + Linear Algebra</span><span class="tag-holdout">Holdout Test</span></div><h2>Linear Systems of ODEs &amp; Saddle Phase Portrait</h2><p>HOLDOUT TEST: vector ODE x&#x27; = Ax, eigenvectors, Wronskian, IVP, saddle phase portrait</p><div class="card-meta">2 page(s) · 1 graph(s)</div></a>
+      <a class="card" href="/corpus/doc10.html"><div class="card-top"><span>DOC10 · PDE</span><span class="tag-holdout">Holdout Test</span></div><h2>1D Wave Equation &amp; 2D Laplace&#x27;s Equation</h2><p>HOLDOUT TEST: wave modes, d&#x27;Alembert, 2D Laplace sinh/sin series, BC table, 2 diagrams</p><div class="card-meta">2 page(s) · 2 graph(s)</div></a>
+    </div>
+    <section class="tips">
+      <h2>Handwriting &amp; Scanning Tips</h2>
+      <ul>
+        <li>Write naturally in your real lecture-note style (your usual ink color, spacing, arrows, boxes, and shorthand).</li>
+        <li>Keep <strong>doc09</strong> and <strong>doc10</strong> completely untouched during training so we can measure true before-vs-after improvement on unseen handwriting.</li>
+        <li>In Docling v2 Studio, convert each scan, switch to the <strong>Ground Truth Editor</strong> tab, pick its Corpus ID (e.g. <code>doc01</code>), fix any errors, and click <strong>Save Ground Truth</strong>.</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>

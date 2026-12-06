@@ -1,0 +1,22 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# App runtime data
+data/
+dataset/
+models/
+training/runs/
+uploads/
+outputs/
+*.log
+.env
+.env.*
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/

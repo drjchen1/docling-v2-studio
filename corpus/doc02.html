@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>doc02: Taylor Series &amp; Multivariable Gradient — Docling v2 Handwriting Corpus</title>
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['\\(', '\\)']],
+        displayMath: [['\\[', '\\]']]
+      }
+    };
+  </script>
+  <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+  <style>
+    :root {
+      color-scheme: light;
+      --fg: #111827;
+      --muted: #4b5563;
+      --border: #d1d5db;
+      --accent: #1d4ed8;
+      --surface: #f9fafb;
+    }
+    body {
+      margin: 0;
+      padding: 1.5rem 1.25rem 3rem;
+      background: #f3f4f6;
+      color: var(--fg);
+      font: 15px/1.65 "Georgia", "Times New Roman", serif;
+    }
+    .sheet {
+      max-width: 780px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 2rem 2.4rem 2.6rem;
+      box-shadow: 0 2px 12px rgb(0 0 0 / 0.06);
+    }
+    .sheet-nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 1rem;
+      font: 13px/1.4 system-ui, -apple-system, sans-serif;
+    }
+    .sheet-nav a {
+      color: var(--accent);
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .badge {
+      display: inline-block;
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+      font: 600 12px/1.3 system-ui, sans-serif;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .badge-holdout {
+      border-color: #b45309;
+      background: #fef3c7;
+      color: #92400e;
+    }
+    .badge-train {
+      border-color: #1d4ed8;
+      background: #eff6ff;
+      color: #1e40af;
+    }
+    header.doc-head {
+      border-bottom: 2px solid var(--fg);
+      padding-bottom: 0.65rem;
+      margin-bottom: 1.4rem;
+    }
+    header.doc-head h1 {
+      margin: 0.35rem 0 0.2rem;
+      font-size: 1.55rem;
+      line-height: 1.25;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    .meta-line {
+      margin: 0;
+      font: 13px/1.4 system-ui, -apple-system, sans-serif;
+      color: var(--muted);
+    }
+    h2 {
+      margin: 1.35rem 0 0.45rem;
+      font: 700 1.08rem/1.3 system-ui, -apple-system, sans-serif;
+      color: #111827;
+    }
+    p, li { margin: 0.5rem 0; }
+    .graph-box {
+      margin: 1.25rem auto;
+      padding: 0.85rem 1rem 0.65rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #fcfcfd;
+      text-align: center;
+    }
+    .math-graph {
+      max-width: 100%;
+      height: auto;
+      display: block;
+      margin: 0 auto;
+      color: #111827;
+    }
+    figcaption {
+      margin-top: 0.45rem;
+      font: 13px/1.4 system-ui, -apple-system, sans-serif;
+      color: var(--muted);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1rem 0;
+      font: 13.5px/1.45 system-ui, -apple-system, sans-serif;
+    }
+    caption {
+      text-align: left;
+      font-weight: 600;
+      margin-bottom: 0.35rem;
+      color: var(--muted);
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 0.45rem 0.65rem;
+      text-align: left;
+    }
+    th { background: var(--surface); }
+    .note {
+      padding: 0.6rem 0.85rem;
+      border-left: 3px solid var(--accent);
+      background: #f8fafc;
+      font-size: 0.94rem;
+    }
+    .page-break {
+      margin: 1.6rem 0;
+      border-top: 1px dashed #cbd5e1;
+      position: relative;
+    }
+    .page-break::after {
+      content: "Suggested Page 2";
+      position: absolute;
+      top: -0.65rem;
+      right: 0;
+      background: #fff;
+      padding: 0 0.4rem;
+      font: 11px system-ui, sans-serif;
+      color: #6b7280;
+    }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .sheet { border: 0; box-shadow: none; padding: 0.4in; max-width: none; }
+      .sheet-nav { display: none; }
+      .page-break { border: 0; page-break-before: always; break-before: page; margin: 0; }
+      .page-break::after { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <nav class="sheet-nav" aria-label="Corpus navigation">
+      <a href="/corpus">← All 10 Corpus Documents</a>
+      <div>
+        <button type="button" onclick="window.print()" style="cursor:pointer;padding:4px 10px;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;font:600 12px system-ui;">Print / Save PDF</button>
+      </div>
+    </nav>
+    <header class="doc-head">
+      <span class="badge badge-train">doc02 · Train</span>
+      <span class="badge">Calculus II/III</span>
+      <span class="badge">2 page(s) · 2 graph(s)</span>
+      <h1>Taylor Series &amp; Multivariable Gradient</h1>
+      <p class="meta-line">Handwriting stress test: Infinite sums, factorials, partial derivatives, gradient vector, contour graph</p>
+    </header>
+    <main>
+      <h2>1. Maclaurin Series of \(\sin x\)</h2>
+<p>The Taylor series of a smooth function \(f\) centered at \(x = 0\) is \(\sum_{n=0}^{\infty} \frac{f^{(n)}(0)}{n!} x^n\). For \(f(x) = \sin x\), all even derivatives vanish at \(0\), yielding:</p>
+\[
+  \sin x = \sum_{k=0}^{\infty} \frac{(-1)^k}{(2k+1)!} x^{2k+1}
+          = x - \frac{x^3}{3!} + \frac{x^5}{5!} - \cdots, \qquad R = \infty.
+\]
+<p>By Taylor's remainder bound on \([-1, 1]\), the cubic approximation \(T_3(x) = x - \frac{x^3}{6}\) satisfies \(|\sin x - T_3(x)| \le \frac{|x|^5}{120} < 0.0084\).</p>
+
+<figure class="graph-box">
+  <svg class="math-graph" viewBox="0 0 420 210" role="img" aria-label="Comparison of sin(x), linear approximation T1(x) = x, and cubic T3(x) = x - x^3/6"><title>Comparison of sin(x), linear approximation T1(x) = x, and cubic T3(x) = x - x^3/6</title>
+    <line x1="30" y1="105" x2="395" y2="105" stroke="currentColor" stroke-width="1.4"/>
+    <line x1="210" y1="195" x2="210" y2="15" stroke="currentColor" stroke-width="1.4"/>
+    <text x="398" y="109" font-size="13" font-style="italic" fill="currentColor">x</text>
+    <text x="215" y="22" font-size="13" font-style="italic" fill="currentColor">y</text>
+    <!-- Ticks -pi, pi -->
+    <line x1="70" y1="100" x2="70" y2="110" stroke="currentColor" stroke-width="1.2"/>
+    <line x1="350" y1="100" x2="350" y2="110" stroke="currentColor" stroke-width="1.2"/>
+    <text x="58" y="124" font-size="12" fill="currentColor">−π</text>
+    <text x="346" y="124" font-size="12" fill="currentColor">π</text>
+    <!-- sin(x) -->
+    <path d="M 70 105 C 115 185, 165 185, 210 105 C 255 25, 305 25, 350 105" fill="none" stroke="#1d4ed8" stroke-width="2.4"/>
+    <!-- T1(x) = x -->
+    <line x1="125" y1="190" x2="295" y2="20" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5,4"/>
+    <!-- T3(x) = x - x^3/6 -->
+    <path d="M 85 185 C 140 165, 175 140, 210 105 C 245 70, 280 45, 335 25" fill="none" stroke="#b91c1c" stroke-width="1.9" stroke-dasharray="8,4"/>
+    <text x="305" y="45" font-size="12" fill="#1d4ed8">sin x</text>
+    <text x="275" y="22" font-size="12" fill="#64748b">T₁(x) = x</text>
+    <text x="310" y="26" font-size="12" fill="#b91c1c">T₃(x)</text>
+    </svg>
+  <figcaption>Figure 1: \(\sin x\) compared with \(T_1(x) = x\) and \(T_3(x) = x - x^3/6\).</figcaption>
+</figure>
+
+<div class="page-break"></div>
+
+<h2>2. Partial Derivatives, Gradient &amp; Chain Rule</h2>
+<p>Consider the elliptic paraboloid \(f(x, y) = x^2 + 4y^2\). Its partial derivatives and gradient vector are:</p>
+\[
+  \frac{\partial f}{\partial x} = 2x, \qquad
+  \frac{\partial f}{\partial y} = 8y, \qquad
+  \nabla f(x, y) = \langle 2x,\, 8y \rangle.
+\]
+<p>At the point \(P = (2, 1)\), we have \(f(2,1) = 8\) and \(\nabla f(2,1) = \langle 4, 8 \rangle\). The directional derivative along the unit vector \(\mathbf{u} = \langle \frac{3}{5}, \frac{4}{5} \rangle\) is:</p>
+\[
+  D_{\mathbf{u}} f(2, 1) = \nabla f(2, 1) \cdot \mathbf{u} = 4\left(\frac{3}{5}\right) + 8\left(\frac{4}{5}\right) = \boxed{\frac{44}{5}}.
+\]
+<p>Along a curve \(\mathbf{r}(t) = \langle x(t), y(t) \rangle\), the multivariable chain rule gives \(\frac{d}{dt} f(\mathbf{r}(t)) = \nabla f(\mathbf{r}(t)) \cdot \mathbf{r}'(t)\), which vanishes along any level curve \(f(x,y) = c\).</p>
+
+<figure class="graph-box">
+  <svg class="math-graph" viewBox="0 0 400 210" role="img" aria-label="Elliptical level curves of f(x, y) = x^2 + 4y^2 with gradient vector perpendicular at (2, 1)"><title>Elliptical level curves of f(x, y) = x^2 + 4y^2 with gradient vector perpendicular at (2, 1)</title>
+    <defs>
+      <marker id="arr2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
+      </marker>
+    </defs>
+    <line x1="30" y1="110" x2="370" y2="110" stroke="currentColor" stroke-width="1.4"/>
+    <line x1="200" y1="195" x2="200" y2="20" stroke="currentColor" stroke-width="1.4"/>
+    <text x="374" y="114" font-size="13" font-style="italic" fill="currentColor">x</text>
+    <text x="206" y="24" font-size="13" font-style="italic" fill="currentColor">y</text>
+    <ellipse cx="200" cy="110" rx="55" ry="27" fill="none" stroke="#1d4ed8" stroke-width="1.5"/>
+    <ellipse cx="200" cy="110" rx="95" ry="47" fill="none" stroke="#1d4ed8" stroke-width="1.8"/>
+    <ellipse cx="200" cy="110" rx="135" ry="67" fill="none" stroke="#1d4ed8" stroke-width="1.5"/>
+    <!-- Point (2, 1) on middle ellipse and normal gradient arrow -->
+    <circle cx="268" cy="77" r="3.5" fill="#b91c1c"/>
+    <line x1="268" y1="77" x2="306" y2="42" stroke="#b91c1c" stroke-width="2.2" marker-end="url(#arr2)"/>
+    <text x="310" y="42" font-size="12" font-weight="600" fill="#b91c1c">∇f(2,1) = ⟨4, 8⟩</text>
+    <text x="225" y="143" font-size="11" fill="#1d4ed8">c = 1</text>
+    <text x="268" y="160" font-size="11" fill="#1d4ed8">c = 8</text>
+    <text x="312" y="176" font-size="11" fill="#1d4ed8">c = 16</text>
+    </svg>
+  <figcaption>Figure 2: Elliptical level curves \(x^2 + 4y^2 = c\) with orthogonal gradient \(\nabla f(2,1)\).</figcaption>
+</figure>
+    </main>
+  </div>
+</body>
+</html>

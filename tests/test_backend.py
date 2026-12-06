@@ -1,0 +1,692 @@
+"""Automated verification tests for Docling v2 Studio backend and exporters."""
+
+from __future__ import annotations
+
+import tempfile
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from backend import app as app_module
+from backend.converter import (
+    ConversionConfig,
+    DoclingStudioService,
+    parse_page_range,
+    sanitize_doclang_xml,
+)
+from backend.dataset import DatasetStore
+
+
+def test_parse_page_range() -> None:
+    assert parse_page_range(None) is None
+    assert parse_page_range("") is None
+    assert parse_page_range("2") == (2, 2)
+    assert parse_page_range("1-3") == (1, 3)
+    for bad in ("0", "3-1", "abc", "1-2-3"):
+        try:
+            parse_page_range(bad)
+            raise AssertionError(f"Expected ValueError for {bad!r}")
+        except ValueError:
+            pass
+
+
+def test_api_info_and_html_conversion_end_to_end() -> None:
+    """Verify FastAPI endpoints, real Docling v2 conversion, exports, history, and unload."""
+    with tempfile.TemporaryDirectory() as tmp:
+        orig_service = app_module.service
+        app_module.service = DoclingStudioService(data_dir=Path(tmp))
+        try:
+            client = TestClient(app_module.app)
+
+            # 1. Index page, icons & runtime info
+            r_idx = client.get("/")
+            assert r_idx.status_code == 200
+            assert "Docling v2 Studio" in r_idx.text
+            assert client.get("/favicon.ico").status_code == 200
+            assert client.get("/apple-touch-icon.png").status_code == 204
+            assert client.get("/apple-touch-icon-precomposed.png").status_code == 204
+
+            r_info = client.get("/api/info")
+            assert r_info.status_code == 200
+            info = r_info.json()
+            assert "hardware" in info
+            pipe_ids = {p["id"] for p in info["pipelines"]}
+            assert {"granite_docling_v2_500m", "granite_docling_v2_2b", "standard", "granite_docling"}.issubset(pipe_ids)
+
+            # 2. Convert a real HTML document through Docling v2 (no giant model download needed for HTML backend)
+            sample_html = b"""<!DOCTYPE html>
+            <html><body>
+              <h1>Quadratic Formula Notes</h1>
+              <p>For ax^2 + bx + c = 0, the roots are given below.</p>
+              <table>
+                <thead><tr><th>Coefficient</th><th>Meaning</th></tr></thead>
+                <tbody><tr><td>a</td><td>Quadratic term</td></tr></tbody>
+              </table>
+              <ul><li>First point</li><li>Second point</li></ul>
+            </body></html>"""
+
+            r_conv = client.post(
+                "/api/convert",
+                files={"file": ("sample_notes.html", sample_html, "text/html")},
+                data={"pipeline": "standard", "do_ocr": "false", "do_formula_enrichment": "false"},
+            )
+            assert r_conv.status_code == 200, r_conv.text
+            payload = r_conv.json()
+            job_id = payload["job_id"]
+            assert payload["filename"] == "sample_notes.html"
+            assert "Quadratic Formula Notes" in payload["outputs"]["markdown"]
+            assert "Quadratic Formula Notes" in payload["outputs"]["accessible_html"]
+            assert r"\documentclass" in payload["outputs"]["latex"]
+            assert isinstance(payload["outputs"]["json"], dict)
+
+            # 3. Verify all export download endpoints
+            for fmt in ("html", "native_html", "md", "tex", "doclang", "json"):
+                r_exp = client.get(f"/api/jobs/{job_id}/export/{fmt}")
+                assert r_exp.status_code == 200, f"Export {fmt} failed: {r_exp.text}"
+                assert len(r_exp.content) > 0
+
+            # 4. Verify history listing, fetch, reconvert, and delete
+            r_list = client.get("/api/jobs")
+            assert r_list.status_code == 200
+            assert any(j["job_id"] == job_id for j in r_list.json()["jobs"])
+
+            r_get = client.get(f"/api/jobs/{job_id}")
+            assert r_get.status_code == 200
+            assert r_get.json()["job_id"] == job_id
+
+            r_reconv = client.post(
+                f"/api/jobs/{job_id}/reconvert",
+                data={"pipeline": "standard", "do_ocr": "false", "do_formula_enrichment": "false"},
+            )
+            assert r_reconv.status_code == 200, r_reconv.text
+            assert r_reconv.json()["job_id"] != job_id
+
+            # 5. Unload RAM endpoint
+            r_unload = client.post("/api/unload")
+            assert r_unload.status_code == 200
+            assert r_unload.json()["unloaded"] is True
+
+            # 6. Delete job
+            r_del = client.delete(f"/api/jobs/{job_id}")
+            assert r_del.status_code == 200
+            assert client.get(f"/api/jobs/{job_id}").status_code == 404
+        finally:
+            app_module.service = orig_service
+
+
+def test_converter_config_builds_all_pipelines() -> None:
+    """Confirm standard and Granite-Docling V2 VLM converters instantiate cleanly."""
+    with tempfile.TemporaryDirectory() as tmp:
+        models_dir = Path(__file__).resolve().parent.parent / "models"
+        svc = DoclingStudioService(data_dir=Path(tmp), models_dir=models_dir)
+        for pid in ("standard", "granite_docling_v2_500m", "granite_docling_v2_2b", "granite_docling"):
+            cfg = ConversionConfig(pipeline=pid)  # type: ignore[arg-type]
+            conv, engine = svc._build_converter(cfg)
+            assert conv is not None
+            assert engine in ("standard", "mlx", "auto_inline", "transformers")
+        if (models_dir / "local--granite-docling-v2-2b-mlx-4bit" / "config.json").is_file():
+            cfg = ConversionConfig(pipeline="granite_docling_v2_2b_mlx_4bit")
+            conv, engine = svc._build_converter(cfg)
+            assert conv is not None
+            assert engine == "mlx-4bit"
+
+
+def test_corpus_and_ground_truth_dataset_capture() -> None:
+    """Verify corpus routes, editable block extraction, merging/editing, and paired raw/corrected saving."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        orig_service = app_module.service
+        orig_store = app_module.dataset_store
+        app_module.service = DoclingStudioService(data_dir=tmp_path / "data")
+        app_module.dataset_store = DatasetStore(
+            dataset_dir=tmp_path / "dataset",
+            corpus_dir=app_module.CORPUS_DIR,
+        )
+        try:
+            client = TestClient(app_module.app)
+
+            # 1. Corpus index, manifest, and all 10 docs exist and serve cleanly
+            assert client.get("/corpus").status_code == 200
+            r_corpus = client.get("/api/corpus")
+            assert r_corpus.status_code == 200
+            corpus_items = r_corpus.json()["corpus"]
+            assert len(corpus_items) == 10
+            assert sum(1 for c in corpus_items if c["split"] == "train") == 8
+            assert sum(1 for c in corpus_items if c["split"] == "holdout") == 2
+            assert client.get("/corpus/doc01.html").status_code == 200
+            assert client.get("/corpus/doc10.html").status_code == 200
+
+            # 2. Convert a sample HTML doc, fetch editable blocks, edit & merge, save ground truth
+            sample_html = b"""<!DOCTYPE html>
+            <html><body>
+              <h1>Fundamental Theorem of Calculus</h1>
+              <p>If</p>
+              <p>f(x) is continuous on [a, b]</p>
+            </body></html>"""
+
+            r_conv = client.post(
+                "/api/convert",
+                files={"file": ("doc01_handwritten.html", sample_html, "text/html")},
+                data={"pipeline": "standard", "do_ocr": "false", "do_formula_enrichment": "false"},
+            )
+            assert r_conv.status_code == 200, r_conv.text
+            job_id = r_conv.json()["job_id"]
+
+            r_blocks = client.get(f"/api/jobs/{job_id}/blocks")
+            assert r_blocks.status_code == 200
+            blocks = r_blocks.json()["blocks"]
+            assert len(blocks) >= 2
+
+            # Merge last two blocks and add a display formula block
+            merged = {
+                "self_ref": blocks[-2]["self_ref"],
+                "merged_refs": [blocks[-2]["self_ref"], blocks[-1]["self_ref"]],
+                "page_no": blocks[-2]["page_no"],
+                "label": "text",
+                "text": "If $f(x)$ is continuous on $[a, b]$",
+                "level": 1,
+                "enumerated": False,
+            }
+            edited_blocks = blocks[:-2] + [
+                merged,
+                {
+                    "self_ref": None,
+                    "merged_refs": [],
+                    "page_no": 1,
+                    "label": "formula",
+                    "text": r"\int_a^b f(x)\,dx = F(b) - F(a)",
+                    "level": 1,
+                    "enumerated": False,
+                },
+            ]
+
+            r_save = client.post(
+                "/api/dataset/save",
+                json={
+                    "job_id": job_id,
+                    "doc_id": "doc01",
+                    "split": "train",
+                    "notes": "synthetic unit test",
+                    "blocks": edited_blocks,
+                },
+            )
+            assert r_save.status_code == 200, r_save.text
+            saved = r_save.json()
+            assert saved["meta"]["doc_id"] == "doc01"
+            assert saved["meta"]["metrics"]["blocks_merged"] == 1
+            assert saved["meta"]["metrics"]["blocks_added"] == 1
+            assert r"\int_a^b f(x)\,dx = F(b) - F(a)" in saved["corrected_markdown"]
+
+            # 3. Verify both raw and corrected artifacts are downloadable and corpus shows captured
+            for variant in ("raw", "corrected"):
+                for fmt in ("html", "json", "doclang", "md"):
+                    r_dl = client.get(f"/api/dataset/doc01/download/{variant}/{fmt}")
+                    assert r_dl.status_code == 200, f"Download {variant}/{fmt} failed"
+                    assert len(r_dl.content) > 0
+
+            r_corpus_after = client.get("/api/corpus")
+            doc01_entry = next(c for c in r_corpus_after.json()["corpus"] if c["id"] == "doc01")
+            assert doc01_entry["captured"] is True
+        finally:
+            app_module.service = orig_service
+            app_module.dataset_store = orig_store
+
+
+def test_sanitize_doclang_xml_repairs_latex_and_unclosed_tags() -> None:
+    """Confirm unescaped LaTeX (&, <, >) and truncated DocLang deserialize cleanly."""
+    from docling_core.transforms.deserializer.doclang import DocLangDocDeserializer
+
+    broken = (
+        '<doclang>'
+        '<heading level="2"><location value="10"/><location value="10"/>'
+        '<location value="200"/><location value="30"/>Rank & Null Space</heading>'
+        '<text><location value="10"/><location value="40"/><location value="400"/><location value="80"/>'
+        'For <formula>0 < x < L</formula> and matrix '
+        '<formula>B=\\begin{bmatrix}2&1\\\\4&2\\end{bmatrix}</formula></text>'
+        '</doclang>'
+    )
+    repaired = sanitize_doclang_xml(broken)
+    assert repaired is not None
+    doc = DocLangDocDeserializer().deserialize_str(repaired)
+    md = doc.export_to_markdown()
+    assert "Rank" in md and "bmatrix" in md and "0 < x < L" in md
+
+    # Also test unclosed </doclang> recovery
+    truncated = '<doclang><text><location value="10"/><location value="10"/><location value="200"/><location value="30"/>a & b'
+    repaired_trunc = sanitize_doclang_xml(truncated)
+    assert repaired_trunc is not None and repaired_trunc.endswith("</doclang>")
+    doc2 = DocLangDocDeserializer().deserialize_str(repaired_trunc)
+    assert "a & b" in doc2.export_to_markdown(escape_html=False)
+
+
+def test_inline_formulas_stay_inline_in_exports() -> None:
+    """Prose with inline <formula> renders as one paragraph, not separate display blocks."""
+    from docling_core.transforms.deserializer.doclang import DocLangDocDeserializer
+
+    from backend.dataset import extract_editable_blocks
+    from backend.exporters import build_accessible_html_body, export_to_latex
+
+    source = (
+        '<doclang><text><location value="10"/><location value="40"/>'
+        '<location value="400"/><location value="80"/>'
+        'Suppose <formula>f</formula> is continuous on <formula>[a,b]</formula> . Then:</text>'
+        '<formula><location value="10"/><location value="90"/><location value="400"/>'
+        '<location value="120"/>F(x)=x^2</formula></doclang>'
+    )
+    doc = DocLangDocDeserializer().deserialize_str(source)
+
+    body, per_page = build_accessible_html_body(doc, {})
+    paragraphs = [line for line in body.splitlines() if line.startswith("<p ")]
+    assert len(paragraphs) == 1, body
+    assert "Suppose \\(f\\) is continuous on \\([a,b]\\). Then:</p>" in paragraphs[0], body
+    assert body.count('class="doc-formula"') == 1, body
+    assert per_page[1] == body
+
+    tex = export_to_latex(doc, "t")
+    assert "Suppose $f$ is continuous on $[a,b]$. Then:" in tex
+
+    blocks = extract_editable_blocks(doc.export_to_dict())
+    assert [b["label"] for b in blocks] == ["text", "formula"], blocks
+    assert blocks[0]["text"] == "Suppose $f$ is continuous on $[a,b]$. Then:"
+    assert len(blocks[0]["merged_refs"]) > 1
+
+
+def test_wcag_audit_remediation_and_figure_enrichment() -> None:
+    """Verify WCAG 2.2 AA auditor, auto-remediation, context-grounded figure alt/desc, and chart tables."""
+    from docling_core.types.doc import DoclingDocument, TableCell, TableData
+    from docling_core.types.doc.document import (
+        DescriptionMetaField,
+        PictureClassificationMetaField,
+        PictureClassificationPrediction,
+        PictureMeta,
+        SummaryMetaField,
+        TabularChartMetaField,
+    )
+    from docling_core.types.doc.labels import DocItemLabel
+
+    from backend.accessibility import (
+        audit_wcag_compliance,
+        auto_remediate_wcag,
+        has_raw_latex_in_alt,
+        latex_to_spoken_plain_text,
+    )
+    from backend.exporters import build_accessible_html_body, wrap_standalone_accessible_html
+
+    # Plain-text alt sanitizer strips clichéd prefixes and LaTeX syntax
+    spoken = latex_to_spoken_plain_text(r"Image of curve $y = \frac{1}{2}\sqrt{x^2 + 1}$ as $x \to \infty$")
+    assert not spoken.lower().startswith("image of"), spoken
+    assert not has_raw_latex_in_alt(spoken), spoken
+    assert "sqrt(x^2 + 1)" in spoken and "infinity" in spoken, spoken
+
+    doc = DoclingDocument(name="wcag_test")
+    doc.add_heading(text="Linear Systems ζ Saddle Phase Portrait", level=1)
+    # Skipped heading level: level=1 -> h2, level=4 -> h5 (skips h3, h4)
+    doc.add_heading(text="Worked Substitution Integral", level=4)
+    doc.add_text(label=DocItemLabel.FORMULA, text=r"I = \frac{7}{3\sqrt{3}")  # missing closing '}'
+    pic1 = doc.add_picture()
+    doc.add_text(label=DocItemLabel.TEXT, text="Other")  # hallucinated artifact beneath figure
+    doc.add_text(label=DocItemLabel.TEXT, text=r"Figure 1: Shaded area under $y=x\sqrt{1+x^2}$ on $[0,\sqrt{3}]$.")
+
+    # Second figure: computer bar chart with extracted TableData
+    pic2 = doc.add_picture()
+    pic2.meta = PictureMeta(
+        summary=SummaryMetaField(text="Bar chart of test scores across cohorts", created_by="test"),
+        description=DescriptionMetaField(
+            text="Vertical bar chart comparing Cohort A (88%) and Cohort B (94%) mean scores.",
+            created_by="test",
+        ),
+        classification=PictureClassificationMetaField(
+            predictions=[PictureClassificationPrediction(class_name="bar_chart", confidence=0.95)]
+        ),
+        tabular_chart=TabularChartMetaField(
+            title="Cohort mean scores",
+            chart_data=TableData(
+                num_rows=2,
+                num_cols=2,
+                table_cells=[
+                    TableCell(text="Cohort", start_row_offset_idx=0, end_row_offset_idx=1, start_col_offset_idx=0, end_col_offset_idx=1, column_header=True),
+                    TableCell(text="Score", start_row_offset_idx=0, end_row_offset_idx=1, start_col_offset_idx=1, end_col_offset_idx=2, column_header=True),
+                    TableCell(text="A", start_row_offset_idx=1, end_row_offset_idx=2, start_col_offset_idx=0, end_col_offset_idx=1, row_header=True),
+                    TableCell(text="88%", start_row_offset_idx=1, end_row_offset_idx=2, start_col_offset_idx=1, end_col_offset_idx=2),
+                ],
+            ),
+        ),
+    )
+
+    # Headerless table (violates WCAG 1.3.1 until remediated)
+    doc.add_table(
+        data=TableData(
+            num_rows=2,
+            num_cols=2,
+            table_cells=[
+                TableCell(text="x", start_row_offset_idx=0, end_row_offset_idx=1, start_col_offset_idx=0, end_col_offset_idx=1, column_header=False),
+                TableCell(text="f(x)", start_row_offset_idx=0, end_row_offset_idx=1, start_col_offset_idx=1, end_col_offset_idx=2, column_header=False),
+                TableCell(text="0", start_row_offset_idx=1, end_row_offset_idx=2, start_col_offset_idx=0, end_col_offset_idx=1, column_header=False),
+                TableCell(text="1", start_row_offset_idx=1, end_row_offset_idx=2, start_col_offset_idx=1, end_col_offset_idx=2, column_header=False),
+            ],
+        )
+    )
+
+    before = audit_wcag_compliance(doc)
+    assert before["status"] == "fail", before
+    assert before["counts"]["errors"] >= 3, before
+    assert before["counts"]["auto_fixable"] >= 5, before
+
+    fix_res = auto_remediate_wcag(doc)
+    assert fix_res["count"] >= 5, fix_res
+
+    after = audit_wcag_compliance(doc)
+    assert after["status"] == "pass" and after["score"] == 100, after
+
+    # Check figure 1 received context-grounded plain-text alt and MathJax long description
+    assert pic1.meta is not None and pic1.meta.summary is not None and pic1.meta.description is not None
+    assert not has_raw_latex_in_alt(pic1.meta.summary.text), pic1.meta.summary.text
+    assert "shaded area" in pic1.meta.summary.text.lower(), pic1.meta.summary.text
+    assert r"\(" in pic1.meta.description.text, pic1.meta.description.text
+
+    body, _ = build_accessible_html_body(doc, {})
+    assert "Linear Systems &amp; Saddle Phase Portrait</h2>" in body, body
+    assert '<h3 id="sec-2" class="doc-heading"' in body, body
+    assert ">Other</p>" not in body, body
+    assert "<summary>Visual description</summary>" in body, body
+    assert "<summary>Accessible data table</summary>" in body, body
+    assert 'scope="col"' in body, body
+
+    standalone = wrap_standalone_accessible_html("Calculus Notes", body)
+    assert 'href="#main-content" class="skip-link"' in standalone
+    assert "enableAssistiveMml: true" in standalone
+
+
+def test_wcag_api_routes_and_picture_ground_truth_persistence() -> None:
+    """Verify /wcag-autofix, /enrich-figures, and picture alt/description Ground Truth persistence."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        orig_service = app_module.service
+        orig_store = app_module.dataset_store
+        try:
+            app_module.service = orig_service.__class__(data_dir=tmp_path / "data")
+            app_module.dataset_store = DatasetStore(
+                dataset_dir=tmp_path / "dataset",
+                corpus_dir=orig_store.corpus_dir,
+            )
+            client = TestClient(app_module.app)
+
+            info = client.get("/api/info").json()
+            assert "vision_models" in info
+
+            sample_html = (
+                b"<!DOCTYPE html><html><body>"
+                b"<h1>Phase Portrait</h1><p>Trajectories approach y = x.</p>"
+                b"</body></html>"
+            )
+            conv_res = client.post(
+                "/api/convert",
+                files={"file": ("notes.html", sample_html, "text/html")},
+                data={"pipeline": "standard", "figure_enrichment_mode": "context", "auto_fix_wcag": "true"},
+            )
+            assert conv_res.status_code == 200, conv_res.text
+            job = conv_res.json()
+            assert "wcag_audit" in job
+            job_id = job["job_id"]
+
+            fix_resp = client.post(f"/api/jobs/{job_id}/wcag-autofix")
+            assert fix_resp.status_code == 200
+            assert "wcag_audit" in fix_resp.json()
+
+            enrich_resp = client.post(
+                f"/api/jobs/{job_id}/enrich-figures",
+                json={"mode": "context", "vlm_model": "auto"},
+            )
+            assert enrich_resp.status_code == 200
+
+            blocks = client.get(f"/api/jobs/{job_id}/blocks").json()["blocks"]
+            blocks.append(
+                {
+                    "self_ref": None,
+                    "merged_refs": [],
+                    "page_no": 1,
+                    "label": "picture",
+                    "text": "Figure 1: Saddle trajectories.",
+                    "alt_text": "Image of saddle trajectories $x_2 = x_1$",
+                    "long_description": r"Saddle phase portrait with unstable line \(x_2 = x_1\) and arrows diverging from the origin.",
+                    "level": 1,
+                    "enumerated": False,
+                }
+            )
+            save_resp = client.post(
+                "/api/dataset/save",
+                json={
+                    "job_id": job_id,
+                    "doc_id": "fig_gt_test",
+                    "split": "train",
+                    "notes": "figure a11y test",
+                    "blocks": blocks,
+                },
+            )
+            assert save_resp.status_code == 200, save_resp.text
+            saved_data = save_resp.json()
+            assert saved_data["wcag_audit"]["status"] == "pass", saved_data["wcag_audit"]
+            assert "<summary>Visual description</summary>" in saved_data["corrected_preview_html"]
+            # Clichéd prefix & raw $ stripped from alt, while MathJax preserved in long description
+            corr_html = client.get("/api/dataset/fig_gt_test/download/corrected/html").text
+            assert "Saddle trajectories x_2 = x_1" in corr_html
+            assert "Image of saddle" not in corr_html
+
+            # Phase 2 endpoints: job & dataset EPUB 3 + LMS HTML exports
+            epub_resp = client.get(f"/api/jobs/{job_id}/export/epub")
+            assert epub_resp.status_code == 200
+            assert epub_resp.headers["content-type"].startswith("application/epub+zip")
+            assert epub_resp.content[:2] == b"PK"
+
+            lms_resp = client.get(f"/api/jobs/{job_id}/export/lms_html")
+            assert lms_resp.status_code == 200
+            assert "<script" not in lms_resp.text and "style=" in lms_resp.text
+
+            ds_epub_resp = client.get("/api/dataset/fig_gt_test/download/corrected/epub")
+            assert ds_epub_resp.status_code == 200
+            assert ds_epub_resp.content[:2] == b"PK"
+        finally:
+            app_module.service = orig_service
+            app_module.dataset_store = orig_store
+
+
+def test_epub3_lms_and_accessible_reader_exports() -> None:
+    """Validate OCF 3.3 EPUB structure, XML/MathML validity, Canvas LMS inline HTML, and Reader shell."""
+    import xml.etree.ElementTree as ET
+    import zipfile
+    from io import BytesIO
+
+    from docling_core.types.doc import DoclingDocument, ImageRef, TableCell, TableData
+    from docling_core.types.doc.document import (
+        DescriptionMetaField,
+        PictureMeta,
+        SummaryMetaField,
+    )
+    from docling_core.types.doc.labels import DocItemLabel
+    from PIL import Image
+
+    from backend.exporters import build_accessible_html_body, wrap_standalone_accessible_html
+    from backend.publishers import export_to_epub3, export_to_lms_html
+
+    doc = DoclingDocument(name="calculus_epub")
+    doc.add_heading(text="Fundamental Theorem of Calculus", level=1)
+    doc.add_text(
+        label=DocItemLabel.TEXT,
+        text=r"Suppose $f$ is continuous on $[a,b]$ & differentiable on $(a,b)$.",
+    )
+    doc.add_text(
+        label=DocItemLabel.FORMULA,
+        text=r"\begin{aligned} I &= \int_{a}^{b} f(x)\,dx \\ &= F(b) - F(a) \end{aligned}",
+    )
+    doc.add_heading(text="Substitution Example", level=2)
+    pil_fig = Image.new("RGB", (120, 80), color=(248, 250, 252))
+    pic = doc.add_picture(image=ImageRef.from_pil(pil_fig, dpi=72))
+    pic.meta = PictureMeta(
+        summary=SummaryMetaField(text="Shaded region under curve y = x*sqrt(1+x^2)", created_by="test"),
+        description=DescriptionMetaField(
+            text=r"Area bounded by \(y = x\sqrt{1+x^2}\) from \(x=0\) to \(x=\sqrt{3}\).",
+            created_by="test",
+        ),
+    )
+    doc.add_table(
+        data=TableData(
+            num_rows=2,
+            num_cols=2,
+            table_cells=[
+                TableCell(text="x", start_row_offset_idx=0, end_row_offset_idx=1, start_col_offset_idx=0, end_col_offset_idx=1, column_header=True),
+                TableCell(text="u = 1 + x^2", start_row_offset_idx=0, end_row_offset_idx=1, start_col_offset_idx=1, end_col_offset_idx=2, column_header=True),
+                TableCell(text="0", start_row_offset_idx=1, end_row_offset_idx=2, start_col_offset_idx=0, end_col_offset_idx=1),
+                TableCell(text="1", start_row_offset_idx=1, end_row_offset_idx=2, start_col_offset_idx=1, end_col_offset_idx=2),
+            ],
+        )
+    )
+
+    # 1. Validate EPUB 3.3 archive, OCF mimetype entry, strict XML parsing, and native MathML
+    epub_bytes = export_to_epub3(doc, {}, title="FTC & Substitution")
+    with zipfile.ZipFile(BytesIO(epub_bytes), "r") as zf:
+        infos = zf.infolist()
+        assert infos[0].filename == "mimetype", infos[0].filename
+        assert infos[0].compress_type == zipfile.ZIP_STORED, infos[0].compress_type
+        assert zf.read("mimetype") == b"application/epub+zip"
+
+        names = set(zf.namelist())
+        assert {
+            "META-INF/container.xml",
+            "EPUB/package.opf",
+            "EPUB/nav.xhtml",
+            "EPUB/styles/ebook.css",
+            "EPUB/content.xhtml",
+            "EPUB/images/fig_001.png",
+        }.issubset(names), names
+
+        for xml_member in ("META-INF/container.xml", "EPUB/package.opf", "EPUB/nav.xhtml", "EPUB/content.xhtml"):
+            ET.fromstring(zf.read(xml_member))
+
+        opf_txt = zf.read("EPUB/package.opf").decode("utf-8")
+        assert 'properties="mathml"' in opf_txt
+        assert "schema:accessibilityFeature" in opf_txt and ">MathML<" in opf_txt
+
+        content_txt = zf.read("EPUB/content.xhtml").decode("utf-8")
+        assert 'xmlns="http://www.w3.org/1998/Math/MathML"' in content_txt
+        assert 'alttext="' in content_txt
+        assert 'src="images/fig_001.png"' in content_txt
+        assert '<details class="fig-details"><summary>Visual description</summary>' in content_txt
+
+        nav_txt = zf.read("EPUB/nav.xhtml").decode("utf-8")
+        assert 'href="content.xhtml#sec-1"' in nav_txt
+        assert 'href="content.xhtml#sec-2"' in nav_txt
+
+    # 2. Validate Canvas / LMS snippet (inline styles, no <head>/<script>/class/data-ref)
+    lms = export_to_lms_html(doc, {}, title="FTC & Substitution")
+    assert "<!DOCTYPE" not in lms and "<script" not in lms and "<style" not in lms
+    assert "class=" not in lms and "data-ref=" not in lms
+    assert 'style="max-width:52rem;' in lms
+    assert r"\(f\)" in lms and r"\[\begin{aligned}" in lms
+    assert 'scope="col"' in lms
+
+    # 3. Validate Standalone WCAG 2.2 AA Reader shell (TOC + Reader Preferences toolbar)
+    body, _ = build_accessible_html_body(doc, {}, embed_figure_data_uris=True)
+    reader = wrap_standalone_accessible_html("FTC & Substitution", body)
+    assert 'class="reader-toolbar" aria-label="Reader preferences"' in reader
+    assert 'class="doc-toc" aria-label="Table of contents"' in reader
+    assert 'href="#sec-1"' in reader and 'href="#sec-2"' in reader
+    assert 'id="rd-expand-figs"' in reader
+
+
+def test_hybrid_crop_specialist_detection_cropping_and_routes() -> None:
+    """Verify suspicious 500M block flagging, bbox cropping, inline-group replacement, and API routes."""
+    from unittest.mock import patch
+
+    from docling_core.transforms.deserializer.doclang import DocLangDocDeserializer
+    from docling_core.types.doc import DoclingDocument, Size
+    from PIL import Image
+
+    from backend import crop_specialist
+    from backend.crop_specialist import (
+        crop_refs_from_page,
+        detect_suspicious_blocks,
+        refine_document_crops,
+    )
+
+    # Guard against regression on the Open file button focus-flash bug
+    index_html = (Path(__file__).resolve().parent.parent / "frontend" / "index.html").read_text(encoding="utf-8")
+    assert 'id="open-file-btn"' in index_html
+    assert 'for="file-input"' not in index_html
+
+    doclang = (
+        "<doclang>"
+        '<heading level="2"><location value="50"/><location value="30"/><location value="600"/><location value="70"/>'
+        "2. Ergensectors, General Solution \\xi IVP</heading>"
+        '<text><location value="50"/><location value="90"/><location value="700"/><location value="140"/>'
+        "Evaluate <formula>I=\\int_{0}^{\\sqrt{3}}x\\int_{1}^{x^{2}}dx</formula> on <formula>[0,\\sqrt{3}]</formula>.</text>"
+        '<formula><location value="50"/><location value="160"/><location value="700"/><location value="240"/>'
+        "A=\\begin{bmatrix}1/2&amp;3/2\\\\3/2&amp;1/2\\end{bmatrix}</formula>"
+        '<text><location value="50"/><location value="260"/><location value="700"/><location value="300"/>'
+        "Clean plain paragraph with no issues.</text>"
+        "</doclang>"
+    )
+    doc = DocLangDocDeserializer().deserialize_str(doclang)
+    doc.add_page(page_no=1, size=Size(width=1000.0, height=1000.0))
+
+    flagged = detect_suspicious_blocks(doc)
+    assert len(flagged) == 3, flagged
+    flagged_labels = [f["label"] for f in flagged]
+    assert flagged_labels == ["section_header", "text", "formula"], flagged_labels
+
+    with tempfile.TemporaryDirectory() as tmp:
+        pages_dir = Path(tmp) / "pages"
+        pages_dir.mkdir(parents=True)
+        Image.new("RGB", (1200, 1600), color=(255, 255, 255)).save(pages_dir / "page_001.png", format="PNG")
+
+        # Union crop across inline child refs resolves parent's prov cleanly
+        cropped = crop_refs_from_page(doc, [flagged[1]["self_ref"]], pages_dir)
+        assert cropped is not None
+        crop_im, pno, _ = cropped
+        assert pno == 1 and crop_im.width > 50 and crop_im.height >= 72
+
+        fake_replies = {
+            "section_header": "2. Eigenvectors, General Solution & IVP",
+            "text": r"Evaluate $I = \int_{0}^{\sqrt{3}} x\sqrt{1+x^2}\,dx$ on $[0,\sqrt{3}]$.",
+            "formula": r"A = \begin{bmatrix} 1/2 & 3/2 \\ 3/2 & 1/2 \end{bmatrix}",
+        }
+        with (
+            patch.object(crop_specialist, "pick_best_crop_vlm", return_value="qwen3-vl:4b-instruct-q4_K_M"),
+            patch.object(
+                crop_specialist,
+                "transcribe_crop_with_ollama",
+                side_effect=lambda img, *, label, **kw: (fake_replies[label], "qwen3-vl:4b-instruct-q4_K_M"),
+            ),
+        ):
+            summary = refine_document_crops(doc, pages_dir=pages_dir, model="auto")
+            assert summary["flagged_count"] == 3
+            assert summary["refined_count"] == 3, summary
+
+        # Confirm mutated DoclingDocument validates cleanly and collapsed old inline group
+        validated = DoclingDocument.model_validate(doc.export_to_dict())
+        md = validated.export_to_markdown(escape_html=False)
+        assert "Eigenvectors, General Solution & IVP" in md, md
+        assert r"x\sqrt{1+x^2}" in md, md
+
+
+if __name__ == "__main__":
+    test_parse_page_range()
+    print("PASS: test_parse_page_range")
+    test_inline_formulas_stay_inline_in_exports()
+    print("PASS: test_inline_formulas_stay_inline_in_exports")
+    test_wcag_audit_remediation_and_figure_enrichment()
+    print("PASS: test_wcag_audit_remediation_and_figure_enrichment")
+    test_epub3_lms_and_accessible_reader_exports()
+    print("PASS: test_epub3_lms_and_accessible_reader_exports")
+    test_hybrid_crop_specialist_detection_cropping_and_routes()
+    print("PASS: test_hybrid_crop_specialist_detection_cropping_and_routes")
+    test_wcag_api_routes_and_picture_ground_truth_persistence()
+    print("PASS: test_wcag_api_routes_and_picture_ground_truth_persistence")
+    test_sanitize_doclang_xml_repairs_latex_and_unclosed_tags()
+    print("PASS: test_sanitize_doclang_xml_repairs_latex_and_unclosed_tags")
+    test_converter_config_builds_all_pipelines()
+    print("PASS: test_converter_config_builds_all_pipelines")
+    test_api_info_and_html_conversion_end_to_end()
+    print("PASS: test_api_info_and_html_conversion_end_to_end")
+    test_corpus_and_ground_truth_dataset_capture()
+    print("PASS: test_corpus_and_ground_truth_dataset_capture")
+    print("ALL TESTS PASSED")

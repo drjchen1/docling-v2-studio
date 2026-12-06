@@ -1,0 +1,9 @@
+docling>=2.59.0
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.12
+python-dotenv>=1.0.0
+pillow>=10.0.0
+pypdfium2>=4.30.0
+latex2mathml>=3.77.0
+marko>=2.0.0

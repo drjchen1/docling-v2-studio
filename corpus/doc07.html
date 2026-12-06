@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>doc07: Fourier Series &amp; Gibbs Phenomenon — Docling v2 Handwriting Corpus</title>
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['\\(', '\\)']],
+        displayMath: [['\\[', '\\]']]
+      }
+    };
+  </script>
+  <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+  <style>
+    :root {
+      color-scheme: light;
+      --fg: #111827;
+      --muted: #4b5563;
+      --border: #d1d5db;
+      --accent: #1d4ed8;
+      --surface: #f9fafb;
+    }
+    body {
+      margin: 0;
+      padding: 1.5rem 1.25rem 3rem;
+      background: #f3f4f6;
+      color: var(--fg);
+      font: 15px/1.65 "Georgia", "Times New Roman", serif;
+    }
+    .sheet {
+      max-width: 780px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 2rem 2.4rem 2.6rem;
+      box-shadow: 0 2px 12px rgb(0 0 0 / 0.06);
+    }
+    .sheet-nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 1rem;
+      font: 13px/1.4 system-ui, -apple-system, sans-serif;
+    }
+    .sheet-nav a {
+      color: var(--accent);
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .badge {
+      display: inline-block;
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+      font: 600 12px/1.3 system-ui, sans-serif;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .badge-holdout {
+      border-color: #b45309;
+      background: #fef3c7;
+      color: #92400e;
+    }
+    .badge-train {
+      border-color: #1d4ed8;
+      background: #eff6ff;
+      color: #1e40af;
+    }
+    header.doc-head {
+      border-bottom: 2px solid var(--fg);
+      padding-bottom: 0.65rem;
+      margin-bottom: 1.4rem;
+    }
+    header.doc-head h1 {
+      margin: 0.35rem 0 0.2rem;
+      font-size: 1.55rem;
+      line-height: 1.25;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    .meta-line {
+      margin: 0;
+      font: 13px/1.4 system-ui, -apple-system, sans-serif;
+      color: var(--muted);
+    }
+    h2 {
+      margin: 1.35rem 0 0.45rem;
+      font: 700 1.08rem/1.3 system-ui, -apple-system, sans-serif;
+      color: #111827;
+    }
+    p, li { margin: 0.5rem 0; }
+    .graph-box {
+      margin: 1.25rem auto;
+      padding: 0.85rem 1rem 0.65rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #fcfcfd;
+      text-align: center;
+    }
+    .math-graph {
+      max-width: 100%;
+      height: auto;
+      display: block;
+      margin: 0 auto;
+      color: #111827;
+    }
+    figcaption {
+      margin-top: 0.45rem;
+      font: 13px/1.4 system-ui, -apple-system, sans-serif;
+      color: var(--muted);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1rem 0;
+      font: 13.5px/1.45 system-ui, -apple-system, sans-serif;
+    }
+    caption {
+      text-align: left;
+      font-weight: 600;
+      margin-bottom: 0.35rem;
+      color: var(--muted);
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 0.45rem 0.65rem;
+      text-align: left;
+    }
+    th { background: var(--surface); }
+    .note {
+      padding: 0.6rem 0.85rem;
+      border-left: 3px solid var(--accent);
+      background: #f8fafc;
+      font-size: 0.94rem;
+    }
+    .page-break {
+      margin: 1.6rem 0;
+      border-top: 1px dashed #cbd5e1;
+      position: relative;
+    }
+    .page-break::after {
+      content: "Suggested Page 2";
+      position: absolute;
+      top: -0.65rem;
+      right: 0;
+      background: #fff;
+      padding: 0 0.4rem;
+      font: 11px system-ui, sans-serif;
+      color: #6b7280;
+    }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .sheet { border: 0; box-shadow: none; padding: 0.4in; max-width: none; }
+      .sheet-nav { display: none; }
+      .page-break { border: 0; page-break-before: always; break-before: page; margin: 0; }
+      .page-break::after { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <nav class="sheet-nav" aria-label="Corpus navigation">
+      <a href="/corpus">← All 10 Corpus Documents</a>
+      <div>
+        <button type="button" onclick="window.print()" style="cursor:pointer;padding:4px 10px;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;font:600 12px system-ui;">Print / Save PDF</button>
+      </div>
+    </nav>
+    <header class="doc-head">
+      <span class="badge badge-train">doc07 · Train</span>
+      <span class="badge">PDE</span>
+      <span class="badge">2 page(s) · 1 graph(s)</span>
+      <h1>Fourier Series &amp; Gibbs Phenomenon</h1>
+      <p class="meta-line">Handwriting stress test: Piecewise function, trigonometric orthogonality, Fourier integrals, odd-index sum, square wave graph</p>
+    </header>
+    <main>
+      <h2>1. Fourier Series on \([-\pi, \pi]\)</h2>
+<p>For a \(2\pi\)-periodic piecewise smooth function \(f\), its Fourier series is:</p>
+\[
+  f(x) \sim \frac{a_0}{2} + \sum_{n=1}^{\infty} \bigl(a_n \cos(nx) + b_n \sin(nx)\bigr),
+\]
+<p>with Euler-Fourier coefficients:</p>
+\[
+  a_n = \frac{1}{\pi} \int_{-\pi}^{\pi} f(x)\cos(nx)\,dx, \qquad
+  b_n = \frac{1}{\pi} \int_{-\pi}^{\pi} f(x)\sin(nx)\,dx.
+\]
+
+<h2>2. Square Wave Expansion</h2>
+<p>Let \(f(x)\) be the odd square wave defined on \((-\pi, \pi)\) by:</p>
+\[
+  f(x) = \begin{cases}
+    -1, & -\pi < x < 0, \\
+    +1, & 0 < x < \pi.
+  \end{cases}
+\]
+<p>Since \(f\) is odd, \(a_n = 0\) for all \(n \ge 0\), and:</p>
+\[
+  b_n = \frac{2}{\pi} \int_0^{\pi} \sin(nx)\,dx
+      = \frac{2}{n\pi} \bigl(1 - (-1)^n\bigr)
+      = \begin{cases}
+          \dfrac{4}{n\pi}, & n \text{ odd,} \\[6pt]
+          0, & n \text{ even.}
+        \end{cases}
+\]
+
+<div class="page-break"></div>
+
+<p>Therefore the Fourier sine series and Parseval's identity give:</p>
+\[
+  f(x) \sim \frac{4}{\pi} \sum_{k=0}^{\infty} \frac{\sin\bigl((2k+1)x\bigr)}{2k+1}, \qquad
+  \sum_{k=0}^{\infty} \frac{1}{(2k+1)^2} = \frac{\pi^2}{8}.
+\]
+<p>At jump discontinuities \(x = 0, \pm\pi\), the series converges to the midpoint \(0\), while partial sums \(S_N(x)\) exhibit a persistent \(\approx 9\%\) Gibbs overshoot.</p>
+
+<figure class="graph-box">
+  <svg class="math-graph" viewBox="0 0 420 205" role="img" aria-label="Square wave f(x) on [-pi, pi] with 3-term Fourier sine partial sum S3(x)"><title>Square wave f(x) on [-pi, pi] with 3-term Fourier sine partial sum S3(x)</title>
+    <line x1="30" y1="105" x2="395" y2="105" stroke="currentColor" stroke-width="1.4"/>
+    <line x1="210" y1="190" x2="210" y2="18" stroke="currentColor" stroke-width="1.4"/>
+    <text x="398" y="109" font-size="13" font-style="italic" fill="currentColor">x</text>
+    <text x="216" y="24" font-size="13" font-style="italic" fill="currentColor">y</text>
+    <!-- Square wave: -1 on (-pi, 0), +1 on (0, pi) -->
+    <line x1="65" y1="160" x2="210" y2="160" stroke="#1d4ed8" stroke-width="2.4"/>
+    <line x1="210" y1="50" x2="355" y2="50" stroke="#1d4ed8" stroke-width="2.4"/>
+    <circle cx="210" cy="160" r="3.5" fill="white" stroke="#1d4ed8" stroke-width="1.8"/>
+    <circle cx="210" cy="50" r="3.5" fill="white" stroke="#1d4ed8" stroke-width="1.8"/>
+    <!-- 3-term Fourier approximation S3(x) with Gibbs ripples -->
+    <path d="M 65 105 C 78 178, 95 152, 118 164 C 142 152, 168 176, 195 162 L 225 48 C 252 34, 278 58, 302 46 C 325 58, 342 32, 355 105" fill="none" stroke="#b91c1c" stroke-width="1.8" stroke-dasharray="6,3"/>
+    <text x="58" y="122" font-size="12" fill="currentColor">−π</text>
+    <text x="352" y="122" font-size="12" fill="currentColor">π</text>
+    <text x="195" y="54" font-size="12" fill="currentColor">1</text>
+    <text x="188" y="164" font-size="12" fill="currentColor">−1</text>
+    <text x="265" y="34" font-size="12" fill="#b91c1c">S₃(x) (Gibbs overshoot)</text>
+    </svg>
+  <figcaption>Figure 1: Odd square wave \(f(x)\) and 3-term partial sum \(S_3(x)\).</figcaption>
+</figure>
+    </main>
+  </div>
+</body>
+</html>

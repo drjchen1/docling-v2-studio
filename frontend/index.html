@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Docling v2 Studio — Document Conversion Workbench</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d4ed8'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='system-ui,sans-serif' font-weight='700' font-size='28'%3ED2%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css?v=9">
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['\\(', '\\)'], ['$', '$']],
+        displayMath: [['\\[', '\\]'], ['$$', '$$']],
+        processEscapes: true
+      },
+      options: {
+        enableAssistiveMml: true,
+        skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code']
+      },
+      startup: {
+        typeset: false
+      }
+    };
+  </script>
+  <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <a href="#main-workspace" class="skip-link visually-hidden">Skip to workspace</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">D2</div>
+      <div>
+        <h1>Docling v2 Studio</h1>
+        <p id="runtime-meta" class="runtime-meta">Detecting local Docling v2 runtime…</p>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <div class="control-group">
+        <label for="pipeline-select">Pipeline</label>
+        <select id="pipeline-select" name="pipeline">
+          <option value="granite_docling_v2_500m">Granite-Docling V2 (500M · MLX)</option>
+          <option value="granite_docling_v2_2b">Granite-Docling V2 (2B · MLX)</option>
+          <option value="standard">Standard (Layout + OCR + Formula)</option>
+          <option value="granite_docling">Granite-Docling v1 (258M)</option>
+        </select>
+      </div>
+
+      <button type="button" id="open-options-btn" class="btn btn-secondary">Options</button>
+      <button type="button" id="open-corpus-btn" class="btn btn-secondary">Corpus <span id="corpus-count" class="pill">0/10</span></button>
+      <button type="button" id="open-history-btn" class="btn btn-secondary">Recent <span id="history-count" class="pill">0</span></button>
+      <button type="button" id="convert-btn" class="btn btn-primary" disabled>Convert</button>
+      <button type="button" id="export-btn" class="btn btn-secondary" disabled>Export</button>
+      <button type="button" id="unload-btn" class="btn btn-ghost" title="Release cached model from RAM">Free RAM</button>
+      <a href="/help" target="_blank" rel="noopener" class="btn btn-ghost">Help</a>
+      <button type="button" id="theme-btn" class="btn btn-ghost" aria-label="Toggle color theme">Theme</button>
+    </div>
+  </header>
+
+  <div id="error-banner" class="error-banner" role="alert" hidden>
+    <span class="error-icon" aria-hidden="true">!</span>
+    <span id="error-message"></span>
+    <button type="button" id="dismiss-error-btn" class="btn btn-ghost btn-sm" aria-label="Dismiss error">Close</button>
+  </div>
+
+  <div id="progress-bar-wrap" class="progress-wrap" hidden>
+    <div class="progress-row">
+      <span id="progress-label">Converting with Docling v2…</span>
+      <span id="progress-timer" class="mono">0.0s</span>
+    </div>
+    <progress id="convert-progress" aria-labelledby="progress-label"></progress>
+  </div>
+
+  <main id="main-workspace" tabindex="-1" class="workbench">
+    <!-- Left Pane: File Dropzone + Original Page Viewer with Layout Overlay -->
+    <section class="pane pane-left" aria-labelledby="original-pane-heading">
+      <div class="pane-header">
+        <div class="pane-title-row">
+          <h2 id="original-pane-heading">Original</h2>
+          <span id="current-filename" class="file-chip">No file selected</span>
+        </div>
+
+        <div class="pane-toolbar">
+          <button type="button" id="open-file-btn" class="btn btn-secondary btn-sm">Open file</button>
+          <input
+            id="file-input"
+            type="file"
+            hidden
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp,.docx,.pptx,.xlsx,.html,.htm,.md,.asciidoc,.adoc"
+          >
+
+          <div class="page-nav" aria-label="Page navigation">
+            <button type="button" id="prev-page-btn" class="btn btn-ghost btn-sm" disabled aria-label="Previous page">Prev</button>
+            <span id="page-indicator" class="page-indicator mono">0 / 0</span>
+            <button type="button" id="next-page-btn" class="btn btn-ghost btn-sm" disabled aria-label="Next page">Next</button>
+          </div>
+
+          <label class="checkbox-inline" for="overlay-toggle">
+            <input type="checkbox" id="overlay-toggle" checked>
+            <span>Boxes</span>
+          </label>
+
+          <div class="zoom-controls">
+            <label for="zoom-select" class="visually-hidden">Zoom level</label>
+            <select id="zoom-select" class="select-sm">
+              <option value="fit" selected>Fit</option>
+              <option value="1">100%</option>
+              <option value="1.4">140%</option>
+              <option value="1.8">180%</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div id="dropzone" class="dropzone" aria-describedby="dropzone-hint">
+        <div id="empty-drop-state" class="empty-state">
+          <div class="empty-icon" aria-hidden="true">DOC</div>
+          <h3>Drop a PDF, scanned note, or image here</h3>
+          <p id="dropzone-hint">
+            Runs 100% locally with <strong>Docling v2</strong> (Granite-Docling V2 500M / 2B via MLX, or Standard OCR + Formula pipeline).
+            Supports PDF, PNG, JPG, WEBP, DOCX, PPTX, XLSX, and HTML.
+          </p>
+          <div class="empty-actions">
+            <button type="button" id="empty-open-btn" class="btn btn-primary">Choose document</button>
+          </div>
+          <p class="hint-small">Tip: On an 8 GB Mac, Granite-Docling V2 (500M) is fastest; use Options → Page range (e.g. <code>1-3</code>) to test long PDFs quickly.</p>
+        </div>
+
+        <div id="staged-file-state" class="staged-state" hidden>
+          <h3 id="staged-name">Selected file</h3>
+          <p id="staged-meta" class="muted"></p>
+          <div class="staged-preview-wrap" id="staged-preview-wrap"></div>
+          <div class="staged-actions">
+            <button type="button" id="staged-convert-btn" class="btn btn-primary">Convert with selected pipeline</button>
+            <button type="button" id="staged-change-btn" class="btn btn-secondary">Choose another file</button>
+          </div>
+        </div>
+
+        <div id="page-stage" class="page-stage" hidden>
+          <div id="page-canvas-wrap" class="page-canvas-wrap">
+            <img id="page-image" alt="Original document page">
+            <svg id="bbox-overlay" class="bbox-overlay" aria-hidden="true"></svg>
+          </div>
+          <div id="bbox-inspector" class="bbox-inspector" hidden>
+            <span id="bbox-label-badge" class="badge"></span>
+            <span id="bbox-text-preview"></span>
+          </div>
+        </div>
+      </div>
+
+      <div id="overlay-legend" class="overlay-legend" hidden>
+        <span class="legend-item legend-heading">■ Heading</span>
+        <span class="legend-item legend-formula">◆ Formula</span>
+        <span class="legend-item legend-table">▦ Table</span>
+        <span class="legend-item legend-picture">▣ Figure</span>
+        <span class="legend-item legend-text">▬ Text</span>
+      </div>
+    </section>
+
+    <!-- Right Pane: Multi-View Docling Output Inspector -->
+    <section class="pane pane-right" aria-labelledby="output-pane-heading">
+      <div class="pane-header">
+        <div class="pane-title-row">
+          <h2 id="output-pane-heading">Docling v2 Output</h2>
+          <span id="job-stats-chip" class="stats-chip" hidden></span>
+        </div>
+
+        <div class="pane-toolbar">
+          <div class="scope-toggle" role="group" aria-label="View scope">
+            <button type="button" id="scope-page-btn" class="btn btn-ghost btn-sm" aria-pressed="false">This page</button>
+            <button type="button" id="scope-all-btn" class="btn btn-ghost btn-sm" aria-pressed="true">Full doc</button>
+          </div>
+          <button type="button" id="reconvert-btn" class="btn btn-secondary btn-sm" hidden>Re-run pipeline</button>
+          <button type="button" id="copy-lms-btn" class="btn btn-secondary btn-sm" disabled>Copy for LMS</button>
+          <button type="button" id="copy-active-btn" class="btn btn-ghost btn-sm" disabled>Copy</button>
+        </div>
+      </div>
+
+      <div id="wcag-bar" class="wcag-bar" hidden>
+        <div class="wcag-bar-main">
+          <div class="wcag-bar-status">
+            <span id="wcag-badge" class="wcag-badge">WCAG 2.2 AA</span>
+            <span id="wcag-summary-text" class="wcag-summary-text"></span>
+          </div>
+          <div class="wcag-bar-actions">
+            <button type="button" id="wcag-refine-crops-btn" class="btn btn-secondary btn-sm" hidden>Refine Crops</button>
+            <button type="button" id="wcag-enrich-figures-btn" class="btn btn-secondary btn-sm" hidden>Enrich Figures</button>
+            <button type="button" id="wcag-autofix-btn" class="btn btn-primary btn-sm" hidden>Auto-fix WCAG</button>
+          </div>
+        </div>
+        <details id="wcag-issues-details" class="wcag-issues-details" hidden>
+          <summary id="wcag-issues-summary">Inspect accessibility checklist</summary>
+          <ul id="wcag-issues-list" class="wcag-issues-list" role="list"></ul>
+        </details>
+      </div>
+
+      <div class="tabs-shell">
+        <div
+          id="output-tablist"
+          class="tablist"
+          role="tablist"
+          focusgroup="tablist nomemory"
+          aria-label="Docling output formats"
+        >
+          <button type="button" role="tab" id="tab-rendered" aria-selected="true" focusgroupstart>Rendered (MathJax)</button>
+          <button type="button" role="tab" id="tab-editor" aria-selected="false">Ground Truth Editor</button>
+          <button type="button" role="tab" id="tab-native" aria-selected="false">Docling HTML (MathML)</button>
+          <button type="button" role="tab" id="tab-markdown" aria-selected="false">Markdown</button>
+          <button type="button" role="tab" id="tab-latex" aria-selected="false">LaTeX (.tex)</button>
+          <button type="button" role="tab" id="tab-doclang" aria-selected="false">DocLang</button>
+          <button type="button" role="tab" id="tab-figures" aria-selected="false">Figures &amp; Stats</button>
+          <button type="button" role="tab" id="tab-json" aria-selected="false">JSON</button>
+        </div>
+
+        <div class="tabpanels">
+          <div role="tabpanel" id="panel-rendered" aria-labelledby="tab-rendered" tabindex="0">
+            <div class="tabpanel-inner">
+              <div id="reader-prefs-bar" class="reader-prefs-bar" role="region" aria-label="Reader display preferences" hidden>
+                <div class="control-group">
+                  <label for="reader-font-select">Font</label>
+                  <select id="reader-font-select" class="select-sm">
+                    <option value="sans" selected>Sans-serif</option>
+                    <option value="serif">Serif</option>
+                    <option value="wide">Wide (Dyslexia-friendly)</option>
+                  </select>
+                </div>
+                <div class="control-group">
+                  <label for="reader-size-select">Size</label>
+                  <select id="reader-size-select" class="select-sm">
+                    <option value="1" selected>100%</option>
+                    <option value="1.15">115%</option>
+                    <option value="1.3">130%</option>
+                  </select>
+                </div>
+                <button type="button" id="reader-spacing-btn" class="btn btn-ghost btn-sm" aria-pressed="false">WCAG Spacing</button>
+                <button type="button" id="reader-hc-btn" class="btn btn-ghost btn-sm" aria-pressed="false">High Contrast</button>
+                <button type="button" id="reader-expand-btn" class="btn btn-ghost btn-sm" aria-pressed="false" hidden>Expand Descriptions</button>
+              </div>
+              <div id="rendered-empty" class="output-placeholder">
+                <p>Convert a document to inspect rendered MathJax HTML, Docling native MathML, Markdown, LaTeX, DocLang, extracted figures, and layout bounding boxes.</p>
+              </div>
+              <article id="rendered-output" class="doc-rendered" hidden></article>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="panel-editor" aria-labelledby="tab-editor" hidden="until-found">
+            <div class="tabpanel-inner">
+              <div id="editor-empty" class="output-placeholder">
+                <p>Convert a handwritten scan first, then edit blocks here and click <strong>Save Ground Truth</strong> to capture paired raw &amp; corrected <code>.html</code>, <code>.json</code>, and <code>.doclang.txt</code> training files.</p>
+              </div>
+              <div id="editor-workspace" class="editor-workspace" hidden>
+                <div class="editor-bar">
+                  <div class="editor-bar-row">
+                    <div class="editor-field">
+                      <label for="gt-doc-select">Corpus ID</label>
+                      <select id="gt-doc-select"></select>
+                    </div>
+                    <div class="editor-field" id="gt-custom-id-wrap" hidden>
+                      <label for="gt-custom-id">Custom ID</label>
+                      <input id="gt-custom-id" type="text" placeholder="e.g. calc_notes_01">
+                    </div>
+                    <div class="editor-field">
+                      <label for="gt-split-select">Split</label>
+                      <select id="gt-split-select">
+                        <option value="train">Train</option>
+                        <option value="holdout">Holdout Test</option>
+                      </select>
+                    </div>
+                    <div class="editor-field editor-field-grow">
+                      <label for="gt-notes">Notes (optional)</label>
+                      <input id="gt-notes" type="text" placeholder="e.g. gel pen on blank paper, phone scan">
+                    </div>
+                  </div>
+                  <div class="editor-bar-actions">
+                    <button type="button" id="gt-add-block-btn" class="btn btn-secondary btn-sm">+ Add block</button>
+                    <button type="button" id="gt-reset-btn" class="btn btn-ghost btn-sm">Reset to raw</button>
+                    <button type="button" id="gt-save-btn" class="btn btn-primary btn-sm">Save Ground Truth</button>
+                  </div>
+                </div>
+                <div id="gt-save-status" class="gt-save-status" hidden></div>
+                <div id="gt-blocks-list" class="gt-blocks-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="panel-native" aria-labelledby="tab-native" hidden="until-found">
+            <div class="tabpanel-inner tabpanel-iframe-wrap">
+              <iframe
+                id="native-html-frame"
+                class="native-iframe"
+                sandbox=""
+                title="Docling native HTML output preview"
+              ></iframe>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="panel-markdown" aria-labelledby="tab-markdown" hidden="until-found">
+            <div class="tabpanel-inner">
+              <pre id="markdown-output" class="code-view"></pre>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="panel-latex" aria-labelledby="tab-latex" hidden="until-found">
+            <div class="tabpanel-inner">
+              <pre id="latex-output" class="code-view"></pre>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="panel-doclang" aria-labelledby="tab-doclang" hidden="until-found">
+            <div class="tabpanel-inner">
+              <pre id="doclang-output" class="code-view"></pre>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="panel-figures" aria-labelledby="tab-figures" hidden="until-found">
+            <div class="tabpanel-inner">
+              <div id="stats-summary" class="stats-grid"></div>
+              <div class="figures-header-row">
+                <h3 class="subheading">Extracted Figures &amp; WCAG Descriptions</h3>
+                <div id="figures-enrichment-controls" class="figures-controls" hidden>
+                  <label for="figure-vlm-select" class="visually-hidden">Figure vision specialist model</label>
+                  <select id="figure-vlm-select" class="select-sm"></select>
+                  <button type="button" id="enrich-all-figures-btn" class="btn btn-secondary btn-sm">Enrich All Figures</button>
+                </div>
+              </div>
+              <div id="figures-gallery" class="figures-gallery"></div>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="panel-json" aria-labelledby="tab-json" hidden="until-found">
+            <div class="tabpanel-inner">
+              <pre id="json-output" class="code-view"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Native Modal Dialog: Pipeline Options -->
+  <dialog id="options-dialog" aria-labelledby="options-title" closedby="any">
+    <div class="dialog-head">
+      <h1 id="options-title">Docling v2 Conversion Options</h1>
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dialog="options-dialog" aria-label="Close options">Close</button>
+    </div>
+
+    <div class="dialog-body">
+      <div id="pipeline-description-box" class="info-box"></div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="opt-page-range">PDF page range (optional)</label>
+          <span id="page-range-hint" class="field-hint">Single page (e.g. <code>1</code>) or range (e.g. <code>1-3</code>). Leave blank for all pages.</span>
+          <input id="opt-page-range" type="text" placeholder="All pages" aria-describedby="page-range-hint">
+        </div>
+
+        <div class="field">
+          <label for="opt-images-scale">Page &amp; figure image scale</label>
+          <span id="scale-hint" class="field-hint">Higher scale gives sharper crops &amp; OCR at higher memory cost.</span>
+          <select id="opt-images-scale" aria-describedby="scale-hint">
+            <option value="1.5">1.5× (Lower RAM)</option>
+            <option value="2.0" selected>2.0× (Balanced · Default)</option>
+            <option value="2.5">2.5× (High Detail)</option>
+          </select>
+        </div>
+
+        <div class="field" id="vlm-engine-field">
+          <label for="opt-vlm-engine">VLM execution engine</label>
+          <span id="vlm-engine-hint" class="field-hint">Auto picks Apple Silicon MLX when available.</span>
+          <select id="opt-vlm-engine" aria-describedby="vlm-engine-hint">
+            <option value="auto" selected>Auto (Apple Silicon MLX)</option>
+            <option value="mlx">MLX (mlx-vlm)</option>
+            <option value="transformers">PyTorch Transformers</option>
+          </select>
+        </div>
+      </div>
+
+      <fieldset id="standard-options-fieldset" class="fieldset">
+        <legend>Standard Pipeline Stages</legend>
+        <label class="check-row" for="opt-ocr">
+          <input type="checkbox" id="opt-ocr" checked>
+          <span><strong>OCR (RapidOCR)</strong> — extract text from scans &amp; images</span>
+        </label>
+        <label class="check-row" for="opt-formula">
+          <input type="checkbox" id="opt-formula" checked>
+          <span><strong>Formula Enrichment</strong> — parse equations into LaTeX</span>
+        </label>
+        <label class="check-row" for="opt-table">
+          <input type="checkbox" id="opt-table" checked>
+          <span><strong>Table Structure</strong> — reconstruct rows, columns, and spans</span>
+        </label>
+        <label class="check-row" for="opt-code">
+          <input type="checkbox" id="opt-code">
+          <span><strong>Code Enrichment</strong> — detect and preserve code blocks</span>
+        </label>
+      </fieldset>
+
+      <fieldset class="fieldset">
+        <legend>Two-Speed Hybrid Crop OCR (500M Skeleton + Crop VLM)</legend>
+        <label class="check-row" for="opt-hybrid-crop">
+          <input type="checkbox" id="opt-hybrid-crop">
+          <span><strong>Auto-refine flagged crops</strong> — run fast 500M full-page layout, then re-read only matrices, broken LaTeX &amp; smudged lines via high-res crops</span>
+        </label>
+        <div class="field" id="opt-crop-vlm-field">
+          <label for="opt-crop-vlm">Crop specialist model (Ollama)</label>
+          <select id="opt-crop-vlm">
+            <option value="auto" selected>Auto (Best local math/OCR VLM)</option>
+          </select>
+        </div>
+      </fieldset>
+
+      <fieldset class="fieldset">
+        <legend>WCAG 2.2 AA &amp; Smart Figure Pipeline</legend>
+        <div class="field">
+          <label for="opt-figure-mode">Figure accessibility mode</label>
+          <span id="figure-mode-hint" class="field-hint">Uses surrounding Docling equations &amp; captions to ground alt text and long descriptions.</span>
+          <select id="opt-figure-mode" aria-describedby="figure-mode-hint">
+            <option value="context" selected>Context-Grounded AST (Instant · 0 extra RAM)</option>
+            <option value="vlm">Local Vision Specialist via Ollama (Visual + Chart Data Table)</option>
+            <option value="off">Off (Raw Docling only)</option>
+          </select>
+        </div>
+        <div class="field" id="opt-figure-vlm-field">
+          <label for="opt-figure-vlm">Ollama vision model (for VLM figure pass)</label>
+          <select id="opt-figure-vlm">
+            <option value="auto" selected>Auto (Compact 8 GB-safe VLM)</option>
+          </select>
+        </div>
+        <label class="check-row" for="opt-wcag-autofix">
+          <input type="checkbox" id="opt-wcag-autofix" checked>
+          <span><strong>Auto-remediate WCAG 2.2 AA structure</strong> — normalize heading hierarchy, table <code>&lt;th scope&gt;</code>, and plain-text figure <code>alt</code></span>
+        </label>
+        <label class="check-row" for="opt-pic-class">
+          <input type="checkbox" id="opt-pic-class">
+          <span><strong>Docling Picture Classifier</strong> — run extra Docling classification stage</span>
+        </label>
+        <label class="check-row" for="opt-pic-desc">
+          <input type="checkbox" id="opt-pic-desc">
+          <span><strong>Docling Picture Description</strong> — run built-in Docling captioning stage (heavier)</span>
+        </label>
+      </fieldset>
+    </div>
+
+    <div class="dialog-foot">
+      <button type="button" class="btn btn-primary" data-close-dialog="options-dialog" autofocus>Done</button>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog: Export -->
+  <dialog id="export-dialog" aria-labelledby="export-title" closedby="any">
+    <div class="dialog-head">
+      <h1 id="export-title">Export Converted Document</h1>
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dialog="export-dialog" aria-label="Close export dialog">Close</button>
+    </div>
+
+    <div class="dialog-body">
+      <p id="export-summary" class="muted"></p>
+      <div class="export-list">
+        <a id="dl-html" class="export-card export-card-featured" download>
+          <strong>Accessible Web Reader (.html)</strong>
+          <span>Standalone WCAG 2.2 AA HTML5 with Reader Preferences bar, TOC, Assistive MathML &amp; embedded figures</span>
+        </a>
+        <a id="dl-epub" class="export-card export-card-featured" download>
+          <strong>Accessible EPUB 3 eBook (.epub)</strong>
+          <span>Reflowable eBook with native W3C MathML, TOC &amp; EPUB Accessibility 1.1 metadata (Apple Books, Thorium, VoiceOver, NVDA)</span>
+        </a>
+        <div class="export-card export-card-row">
+          <a id="dl-lms-html" class="export-card-main" download>
+            <strong>Canvas / LMS Snippet (.lms.html)</strong>
+            <span>Inline-styled, sanitizer-safe HTML fragment for Canvas, Brightspace &amp; Moodle</span>
+          </a>
+          <button type="button" id="dialog-copy-lms-btn" class="btn btn-primary btn-sm">Copy for Canvas / LMS</button>
+        </div>
+        <a id="dl-native-html" class="export-card" download>
+          <strong>Docling Native HTML (MathML)</strong>
+          <span>Exact unmodified <code>doc.export_to_html()</code> with native MathML &amp; embedded images</span>
+        </a>
+        <a id="dl-md" class="export-card" download>
+          <strong>Markdown (.md)</strong>
+          <span>Clean portable Markdown from <code>doc.export_to_markdown()</code></span>
+        </a>
+        <a id="dl-tex" class="export-card" download>
+          <strong>LaTeX (.tex)</strong>
+          <span>Compilable Overleaf-ready LaTeX with <code>amsmath</code> and <code>booktabs</code></span>
+        </a>
+        <a id="dl-doclang" class="export-card" download>
+          <strong>DocLang (.doclang.txt)</strong>
+          <span>Structured DocLang / DocTags markup with layout semantics</span>
+        </a>
+        <a id="dl-json" class="export-card" download>
+          <strong>DoclingDocument JSON (.json)</strong>
+          <span>Complete lossless <code>doc.export_to_dict()</code> representation</span>
+        </a>
+      </div>
+    </div>
+
+    <div class="dialog-foot">
+      <button type="button" class="btn btn-secondary" data-close-dialog="export-dialog" autofocus>Close</button>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog: Recent Runs -->
+  <dialog id="history-dialog" aria-labelledby="history-title" closedby="any">
+    <div class="dialog-head">
+      <h1 id="history-title">Recent Conversions</h1>
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dialog="history-dialog" aria-label="Close recent conversions">Close</button>
+    </div>
+
+    <div class="dialog-body">
+      <p class="muted">Re-open any previous conversion or switch pipelines and click <strong>Re-run pipeline</strong> to compare results side-by-side.</p>
+      <div id="history-list" class="history-list"></div>
+    </div>
+
+    <div class="dialog-foot">
+      <button type="button" class="btn btn-secondary" data-close-dialog="history-dialog" autofocus>Close</button>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog: Handwriting Calibration Corpus -->
+  <dialog id="corpus-dialog" aria-labelledby="corpus-title" closedby="any">
+    <div class="dialog-head">
+      <h1 id="corpus-title">Handwriting Calibration Corpus (10 Docs)</h1>
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dialog="corpus-dialog" aria-label="Close corpus dialog">Close</button>
+    </div>
+
+    <div class="dialog-body">
+      <p class="muted">
+        Copy each reference sheet by hand (including graphs), scan or photograph it, convert it here, then save your edits in the <strong>Ground Truth Editor</strong> tab.
+        <a href="/corpus" target="_blank" rel="noopener">Open full printable corpus index ↗</a>
+      </p>
+      <div id="corpus-list" class="history-list"></div>
+    </div>
+
+    <div class="dialog-foot">
+      <button type="button" class="btn btn-secondary" data-close-dialog="corpus-dialog" autofocus>Close</button>
+    </div>
+  </dialog>
+
+  <div id="status-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+  <script type="module" src="/static/app.js?v=9"></script>
+</body>
+</html>

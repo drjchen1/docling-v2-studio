@@ -1,0 +1,467 @@
+"""FastAPI application for Docling v2 Studio."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from pathlib import Path
+from typing import Any, Literal
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from backend.accessibility import detect_local_vision_models
+from backend.converter import (
+    SUPPORTED_EXTENSIONS,
+    ConversionConfig,
+    DoclingStudioService,
+    list_pipelines,
+)
+from backend.dataset import (
+    DatasetStore,
+    SaveGroundTruthRequest,
+    extract_editable_blocks,
+)
+from backend.exporters import wrap_standalone_accessible_html
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(PROJECT_ROOT / ".env")
+FRONTEND_DIR = PROJECT_ROOT / "frontend"
+DATA_DIR = PROJECT_ROOT / "data"
+CORPUS_DIR = PROJECT_ROOT / "corpus"
+DATASET_DIR = PROJECT_ROOT / "dataset"
+
+service = DoclingStudioService(data_dir=DATA_DIR)
+dataset_store = DatasetStore(dataset_dir=DATASET_DIR, corpus_dir=CORPUS_DIR)
+
+app = FastAPI(
+    title="Docling v2 Studio",
+    description="Standalone document conversion workbench powered purely by Docling v2.",
+    version="0.1.0",
+)
+
+if FRONTEND_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+
+def _parse_bool(value: str | bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _safe_asset_file(job_id: str, subdir: str, filename: str) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", filename):
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+    job_dir = service._safe_job_dir(job_id)
+    if job_dir is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    target = (job_dir / subdir / filename).resolve()
+    parent = (job_dir / subdir).resolve()
+    if not str(target).startswith(str(parent) + "/") or not target.is_file():
+        raise HTTPException(status_code=404, detail="Asset not found.")
+    return target
+
+
+@app.get("/", response_class=HTMLResponse)
+async def serve_index() -> FileResponse:
+    index_path = FRONTEND_DIR / "index.html"
+    if not index_path.is_file():
+        raise HTTPException(status_code=500, detail="Frontend index.html is missing.")
+    return FileResponse(index_path)
+
+
+def _github_heading_slug(raw_html_inner: str) -> str:
+    plain = re.sub(r"<[^>]+>", "", raw_html_inner)
+    plain = plain.replace("&amp;", "").replace("&lt;", "").replace("&gt;", "").strip().lower()
+    slug = re.sub(r"[^a-z0-9 -]", "", plain)
+    return slug.replace(" ", "-")
+
+
+@app.get("/help", response_class=HTMLResponse)
+async def serve_help() -> HTMLResponse:
+    help_path = PROJECT_ROOT / "HELP.md"
+    if not help_path.is_file():
+        raise HTTPException(status_code=404, detail="HELP.md not found.")
+    import html as _html
+    import marko
+
+    md_source = help_path.read_text(encoding="utf-8")
+    # Strip top H1 since wrap_standalone_accessible_html renders the page <h1>
+    md_body = re.sub(r"^#\s+[^\n]+\n+", "", md_source, count=1)
+    rendered = marko.convert(md_body)
+    rendered = re.sub(
+        r"<h([2-4])>([\s\S]*?)</h\1>",
+        lambda m: f'<h{m.group(1)} id="{_html.escape(_github_heading_slug(m.group(2)), quote=True)}">{m.group(2)}</h{m.group(1)}>',
+        rendered,
+    )
+    page_html = wrap_standalone_accessible_html(
+        title="Docling v2 Studio — User & Accessibility Guide",
+        body_html=rendered,
+        pipeline_label="HELP.md Reference",
+    )
+    return HTMLResponse(content=page_html)
+
+
+_FAVICON_SVG = (
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>"
+    "<rect width='64' height='64' rx='14' fill='#1d4ed8'/>"
+    "<text x='50%' y='54%' dominant-baseline='middle' text-anchor='middle' "
+    "fill='white' font-family='system-ui,sans-serif' font-weight='700' font-size='28'>D2</text>"
+    "</svg>"
+)
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon() -> Response:
+    return Response(content=_FAVICON_SVG, media_type="image/svg+xml")
+
+
+@app.get("/apple-touch-icon.png", include_in_schema=False)
+@app.get("/apple-touch-icon-precomposed.png", include_in_schema=False)
+async def apple_touch_icon() -> Response:
+    return Response(status_code=204)
+
+
+@app.get("/api/info")
+async def get_info() -> dict[str, Any]:
+    vision_models = await asyncio.to_thread(detect_local_vision_models)
+    return {
+        "hardware": service.hardware,
+        "pipelines": list_pipelines(service.hardware, service.models_dir),
+        "vision_models": vision_models,
+        "supported_extensions": sorted(SUPPORTED_EXTENSIONS),
+        "loaded_pipeline": str(service._cached_key[0]) if service._cached_key else None,
+    }
+
+
+@app.post("/api/convert")
+async def convert_document(
+    file: UploadFile = File(...),
+    pipeline: str = Form("granite_docling_v2_500m"),
+    vlm_engine: str = Form("auto"),
+    do_ocr: str = Form("true"),
+    do_formula_enrichment: str = Form("true"),
+    do_table_structure: str = Form("true"),
+    do_code_enrichment: str = Form("false"),
+    do_picture_classification: str = Form("false"),
+    do_picture_description: str = Form("false"),
+    figure_enrichment_mode: str = Form("context"),
+    figure_vlm_model: str = Form("auto"),
+    auto_fix_wcag: str = Form("true"),
+    hybrid_crop_ocr: str = Form("false"),
+    crop_vlm_model: str = Form("auto"),
+    images_scale: float = Form(2.0),
+    page_range: str = Form(""),
+) -> JSONResponse:
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Uploaded file must have a filename.")
+
+    file_bytes = await file.read()
+    if not file_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+    try:
+        config = ConversionConfig(
+            pipeline=pipeline,  # type: ignore[arg-type]
+            vlm_engine=vlm_engine,  # type: ignore[arg-type]
+            do_ocr=_parse_bool(do_ocr),
+            do_formula_enrichment=_parse_bool(do_formula_enrichment),
+            do_table_structure=_parse_bool(do_table_structure),
+            do_code_enrichment=_parse_bool(do_code_enrichment),
+            do_picture_classification=_parse_bool(do_picture_classification),
+            do_picture_description=_parse_bool(do_picture_description),
+            figure_enrichment_mode=figure_enrichment_mode,  # type: ignore[arg-type]
+            figure_vlm_model=figure_vlm_model.strip() or "auto",
+            auto_fix_wcag=_parse_bool(auto_fix_wcag),
+            hybrid_crop_ocr=_parse_bool(hybrid_crop_ocr),
+            crop_vlm_model=crop_vlm_model.strip() or "auto",
+            images_scale=images_scale,
+            page_range=page_range.strip() or None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid conversion configuration: {exc}") from exc
+
+    try:
+        result = await asyncio.to_thread(
+            service.convert_file,
+            file.filename,
+            file_bytes,
+            config,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Docling conversion failed: {exc}") from exc
+
+    return JSONResponse(content=result)
+
+
+@app.post("/api/jobs/{job_id}/reconvert")
+async def reconvert_job(
+    job_id: str,
+    pipeline: str = Form("granite_docling_v2_500m"),
+    vlm_engine: str = Form("auto"),
+    do_ocr: str = Form("true"),
+    do_formula_enrichment: str = Form("true"),
+    do_table_structure: str = Form("true"),
+    do_code_enrichment: str = Form("false"),
+    do_picture_classification: str = Form("false"),
+    do_picture_description: str = Form("false"),
+    figure_enrichment_mode: str = Form("context"),
+    figure_vlm_model: str = Form("auto"),
+    auto_fix_wcag: str = Form("true"),
+    hybrid_crop_ocr: str = Form("false"),
+    crop_vlm_model: str = Form("auto"),
+    images_scale: float = Form(2.0),
+    page_range: str = Form(""),
+) -> JSONResponse:
+    """Re-run conversion on a previously uploaded document with a different pipeline/options."""
+    existing = service.get_job(job_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    job_dir = service._safe_job_dir(job_id)
+    assert job_dir is not None
+    source_files = list(job_dir.glob("source.*"))
+    if not source_files:
+        raise HTTPException(status_code=404, detail="Original source file no longer exists.")
+
+    file_bytes = source_files[0].read_bytes()
+    original_filename = existing["filename"]
+
+    try:
+        config = ConversionConfig(
+            pipeline=pipeline,  # type: ignore[arg-type]
+            vlm_engine=vlm_engine,  # type: ignore[arg-type]
+            do_ocr=_parse_bool(do_ocr),
+            do_formula_enrichment=_parse_bool(do_formula_enrichment),
+            do_table_structure=_parse_bool(do_table_structure),
+            do_code_enrichment=_parse_bool(do_code_enrichment),
+            do_picture_classification=_parse_bool(do_picture_classification),
+            do_picture_description=_parse_bool(do_picture_description),
+            figure_enrichment_mode=figure_enrichment_mode,  # type: ignore[arg-type]
+            figure_vlm_model=figure_vlm_model.strip() or "auto",
+            auto_fix_wcag=_parse_bool(auto_fix_wcag),
+            hybrid_crop_ocr=_parse_bool(hybrid_crop_ocr),
+            crop_vlm_model=crop_vlm_model.strip() or "auto",
+            images_scale=images_scale,
+            page_range=page_range.strip() or None,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid conversion configuration: {exc}") from exc
+
+    try:
+        result = await asyncio.to_thread(
+            service.convert_file,
+            original_filename,
+            file_bytes,
+            config,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Docling conversion failed: {exc}") from exc
+
+    return JSONResponse(content=result)
+
+
+@app.get("/api/jobs")
+async def get_jobs() -> dict[str, Any]:
+    return {"jobs": service.list_jobs()}
+
+
+@app.get("/api/jobs/{job_id}")
+async def get_job(job_id: str) -> JSONResponse:
+    job = service.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return JSONResponse(content=job)
+
+
+@app.delete("/api/jobs/{job_id}")
+async def delete_job(job_id: str) -> dict[str, Any]:
+    deleted = service.delete_job(job_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return {"deleted": True, "job_id": job_id}
+
+
+@app.get("/api/jobs/{job_id}/pages/{filename}")
+async def get_page_image(job_id: str, filename: str) -> FileResponse:
+    path = _safe_asset_file(job_id, "pages", filename)
+    return FileResponse(path, media_type="image/png")
+
+
+@app.get("/api/jobs/{job_id}/figures/{filename}")
+async def get_figure_image(job_id: str, filename: str) -> FileResponse:
+    path = _safe_asset_file(job_id, "figures", filename)
+    return FileResponse(path, media_type="image/png")
+
+
+@app.get("/api/jobs/{job_id}/export/{fmt}")
+async def download_export(job_id: str, fmt: str) -> FileResponse:
+    found = service.get_export_file(job_id, fmt)
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"Export '{fmt}' not found for job.")
+    path, media_type = found
+    return FileResponse(path, media_type=media_type, filename=path.name)
+
+
+class EnrichFiguresRequest(BaseModel):
+    mode: Literal["context", "vlm"] = "vlm"
+    vlm_model: str = "auto"
+    target_ref: str | None = None
+
+
+@app.post("/api/jobs/{job_id}/enrich-figures")
+async def enrich_job_figures(job_id: str, req: EnrichFiguresRequest) -> JSONResponse:
+    updated = await asyncio.to_thread(
+        service.enrich_job_figures,
+        job_id,
+        mode=req.mode,
+        vlm_model=req.vlm_model,
+        target_ref=req.target_ref,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return JSONResponse(content=updated)
+
+
+@app.post("/api/jobs/{job_id}/wcag-autofix")
+async def remediate_job_wcag(job_id: str) -> JSONResponse:
+    updated = await asyncio.to_thread(service.remediate_job_wcag, job_id)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return JSONResponse(content=updated)
+
+
+class HybridRefineRequest(BaseModel):
+    model: str = "auto"
+    target_refs: list[str] | None = None
+    max_crops: int = 8
+
+
+@app.post("/api/jobs/{job_id}/hybrid-refine")
+async def hybrid_refine_job(job_id: str, req: HybridRefineRequest) -> JSONResponse:
+    updated = await asyncio.to_thread(
+        service.refine_job_crops,
+        job_id,
+        model=req.model,
+        target_refs=req.target_refs,
+        max_crops=req.max_crops,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return JSONResponse(content=updated)
+
+
+class RereadCropRequest(BaseModel):
+    refs: list[str]
+    label: str = "text"
+    model: str = "auto"
+
+
+@app.post("/api/jobs/{job_id}/reread-crop")
+async def reread_single_crop(job_id: str, req: RereadCropRequest) -> JSONResponse:
+    if not req.refs:
+        raise HTTPException(status_code=400, detail="At least one block ref is required.")
+    try:
+        result = await asyncio.to_thread(
+            service.reread_single_crop,
+            job_id,
+            refs=req.refs,
+            label=req.label,
+            model=req.model,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return JSONResponse(content=result)
+
+
+@app.post("/api/unload")
+async def unload_models() -> dict[str, Any]:
+    return await asyncio.to_thread(service.unload_models)
+
+
+# ---------------- Handwriting Corpus & Ground-Truth Dataset API ----------------
+
+@app.get("/corpus", response_class=HTMLResponse)
+async def serve_corpus_index() -> FileResponse:
+    index_path = CORPUS_DIR / "index.html"
+    if not index_path.is_file():
+        raise HTTPException(status_code=404, detail="Corpus index not generated yet.")
+    return FileResponse(index_path)
+
+
+@app.get("/corpus/{filename}")
+async def serve_corpus_doc(filename: str) -> FileResponse:
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", filename):
+        raise HTTPException(status_code=400, detail="Invalid corpus filename.")
+    target = (CORPUS_DIR / filename).resolve()
+    if not str(target).startswith(str(CORPUS_DIR.resolve()) + "/") or not target.is_file():
+        raise HTTPException(status_code=404, detail="Corpus document not found.")
+    media = "application/json" if filename.endswith(".json") else "text/html; charset=utf-8"
+    return FileResponse(target, media_type=media)
+
+
+@app.get("/api/corpus")
+async def get_corpus() -> dict[str, Any]:
+    return {
+        "corpus": dataset_store.load_corpus_manifest(),
+        "saved_count": len(dataset_store.list_samples()),
+    }
+
+
+@app.get("/api/jobs/{job_id}/blocks")
+async def get_job_blocks(job_id: str) -> dict[str, Any]:
+    job = service.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    blocks = extract_editable_blocks(job["outputs"]["json"])
+    return {"job_id": job_id, "blocks": blocks}
+
+
+@app.post("/api/dataset/save")
+async def save_dataset_sample(req: SaveGroundTruthRequest) -> JSONResponse:
+    job = service.get_job(req.job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    job_dir = service._safe_job_dir(req.job_id)
+    if job_dir is None:
+        raise HTTPException(status_code=404, detail="Job directory not found.")
+    try:
+        saved = await asyncio.to_thread(dataset_store.save_ground_truth, req, job, job_dir)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to save ground truth: {exc}") from exc
+    return JSONResponse(content=saved)
+
+
+@app.get("/api/dataset")
+async def list_dataset_samples() -> dict[str, Any]:
+    return {"samples": dataset_store.list_samples()}
+
+
+@app.get("/api/dataset/{doc_id}")
+async def get_dataset_sample(doc_id: str) -> JSONResponse:
+    sample = dataset_store.get_sample(doc_id)
+    if sample is None:
+        raise HTTPException(status_code=404, detail="Dataset sample not found.")
+    return JSONResponse(content=sample)
+
+
+@app.get("/api/dataset/{doc_id}/download/{variant}/{fmt}")
+async def download_dataset_file(doc_id: str, variant: str, fmt: str) -> FileResponse:
+    found = dataset_store.get_sample_file(doc_id, variant, fmt)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Dataset artifact not found.")
+    path, media_type = found
+    return FileResponse(path, media_type=media_type, filename=f"{doc_id}_{variant}_{path.name}")

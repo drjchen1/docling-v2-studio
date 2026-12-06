@@ -1,0 +1,102 @@
+[
+  {
+    "id": "doc01",
+    "split": "train",
+    "topic": "Calculus I/II",
+    "title": "Fundamental Theorem of Calculus & Substitution",
+    "pages": 1,
+    "graphs": 1,
+    "focus": "Inline math in prose, definite integrals, u-substitution, boxed final answer, area graph",
+    "url": "/corpus/doc01.html"
+  },
+  {
+    "id": "doc02",
+    "split": "train",
+    "topic": "Calculus II/III",
+    "title": "Taylor Series & Multivariable Gradient",
+    "pages": 2,
+    "graphs": 2,
+    "focus": "Infinite sums, factorials, partial derivatives, gradient vector, contour graph",
+    "url": "/corpus/doc02.html"
+  },
+  {
+    "id": "doc03",
+    "split": "train",
+    "topic": "Linear Algebra",
+    "title": "Gaussian Elimination, Rank & Null Space",
+    "pages": 2,
+    "graphs": 1,
+    "focus": "3x4 augmented matrices, row operation arrows, parametric vector solutions, Rank-Nullity",
+    "url": "/corpus/doc03.html"
+  },
+  {
+    "id": "doc04",
+    "split": "train",
+    "topic": "Linear Algebra",
+    "title": "Eigenvalues, Eigenvectors & Diagonalization",
+    "pages": 2,
+    "graphs": 1,
+    "focus": "Determinants, Greek lambda, 2x2 matrices, P D P^-1, structured summary table",
+    "url": "/corpus/doc04.html"
+  },
+  {
+    "id": "doc05",
+    "split": "train",
+    "topic": "ODE",
+    "title": "First-Order Linear & Logistic ODEs",
+    "pages": 1,
+    "graphs": 1,
+    "focus": "Integrating factor, initial value problem, separable logistic ODE, S-curve graph",
+    "url": "/corpus/doc05.html"
+  },
+  {
+    "id": "doc06",
+    "split": "train",
+    "topic": "ODE",
+    "title": "Second-Order Damped Oscillators & Phase Portrait",
+    "pages": 2,
+    "graphs": 2,
+    "focus": "Characteristic equation, piecewise/cases classification, Greek alpha/omega, 2 graphs",
+    "url": "/corpus/doc06.html"
+  },
+  {
+    "id": "doc07",
+    "split": "train",
+    "topic": "PDE",
+    "title": "Fourier Series & Gibbs Phenomenon",
+    "pages": 2,
+    "graphs": 1,
+    "focus": "Piecewise function, trigonometric orthogonality, Fourier integrals, odd-index sum, square wave graph",
+    "url": "/corpus/doc07.html"
+  },
+  {
+    "id": "doc08",
+    "split": "train",
+    "topic": "PDE",
+    "title": "1D Heat Equation via Separation of Variables",
+    "pages": 2,
+    "graphs": 2,
+    "focus": "Partial derivatives u_t = alpha^2 u_xx, separation constant, BVP eigenvalues, 2 PDE diagrams",
+    "url": "/corpus/doc08.html"
+  },
+  {
+    "id": "doc09",
+    "split": "holdout",
+    "topic": "ODE + Linear Algebra",
+    "title": "Linear Systems of ODEs & Saddle Phase Portrait",
+    "pages": 2,
+    "graphs": 1,
+    "focus": "HOLDOUT TEST: vector ODE x' = Ax, eigenvectors, Wronskian, IVP, saddle phase portrait",
+    "url": "/corpus/doc09.html"
+  },
+  {
+    "id": "doc10",
+    "split": "holdout",
+    "topic": "PDE",
+    "title": "1D Wave Equation & 2D Laplace's Equation",
+    "pages": 2,
+    "graphs": 2,
+    "focus": "HOLDOUT TEST: wave modes, d'Alembert, 2D Laplace sinh/sin series, BC table, 2 diagrams",
+    "url": "/corpus/doc10.html"
+  }
+]

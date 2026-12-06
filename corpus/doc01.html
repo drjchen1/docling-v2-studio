@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>doc01: Fundamental Theorem of Calculus &amp; Substitution — Docling v2 Handwriting Corpus</title>
+  <script>
+    window.MathJax = {
+      tex: {
+        inlineMath: [['\\(', '\\)']],
+        displayMath: [['\\[', '\\]']]
+      }
+    };
+  </script>
+  <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+  <style>
+    :root {
+      color-scheme: light;
+      --fg: #111827;
+      --muted: #4b5563;
+      --border: #d1d5db;
+      --accent: #1d4ed8;
+      --surface: #f9fafb;
+    }
+    body {
+      margin: 0;
+      padding: 1.5rem 1.25rem 3rem;
+      background: #f3f4f6;
+      color: var(--fg);
+      font: 15px/1.65 "Georgia", "Times New Roman", serif;
+    }
+    .sheet {
+      max-width: 780px;
+      margin: 0 auto;
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 2rem 2.4rem 2.6rem;
+      box-shadow: 0 2px 12px rgb(0 0 0 / 0.06);
+    }
+    .sheet-nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 1rem;
+      font: 13px/1.4 system-ui, -apple-system, sans-serif;
+    }
+    .sheet-nav a {
+      color: var(--accent);
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .badge {
+      display: inline-block;
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+      font: 600 12px/1.3 system-ui, sans-serif;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .badge-holdout {
+      border-color: #b45309;
+      background: #fef3c7;
+      color: #92400e;
+    }
+    .badge-train {
+      border-color: #1d4ed8;
+      background: #eff6ff;
+      color: #1e40af;
+    }
+    header.doc-head {
+      border-bottom: 2px solid var(--fg);
+      padding-bottom: 0.65rem;
+      margin-bottom: 1.4rem;
+    }
+    header.doc-head h1 {
+      margin: 0.35rem 0 0.2rem;
+      font-size: 1.55rem;
+      line-height: 1.25;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    .meta-line {
+      margin: 0;
+      font: 13px/1.4 system-ui, -apple-system, sans-serif;
+      color: var(--muted);
+    }
+    h2 {
+      margin: 1.35rem 0 0.45rem;
+      font: 700 1.08rem/1.3 system-ui, -apple-system, sans-serif;
+      color: #111827;
+    }
+    p, li { margin: 0.5rem 0; }
+    .graph-box {
+      margin: 1.25rem auto;
+      padding: 0.85rem 1rem 0.65rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #fcfcfd;
+      text-align: center;
+    }
+    .math-graph {
+      max-width: 100%;
+      height: auto;
+      display: block;
+      margin: 0 auto;
+      color: #111827;
+    }
+    figcaption {
+      margin-top: 0.45rem;
+      font: 13px/1.4 system-ui, -apple-system, sans-serif;
+      color: var(--muted);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1rem 0;
+      font: 13.5px/1.45 system-ui, -apple-system, sans-serif;
+    }
+    caption {
+      text-align: left;
+      font-weight: 600;
+      margin-bottom: 0.35rem;
+      color: var(--muted);
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 0.45rem 0.65rem;
+      text-align: left;
+    }
+    th { background: var(--surface); }
+    .note {
+      padding: 0.6rem 0.85rem;
+      border-left: 3px solid var(--accent);
+      background: #f8fafc;
+      font-size: 0.94rem;
+    }
+    .page-break {
+      margin: 1.6rem 0;
+      border-top: 1px dashed #cbd5e1;
+      position: relative;
+    }
+    .page-break::after {
+      content: "Suggested Page 2";
+      position: absolute;
+      top: -0.65rem;
+      right: 0;
+      background: #fff;
+      padding: 0 0.4rem;
+      font: 11px system-ui, sans-serif;
+      color: #6b7280;
+    }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .sheet { border: 0; box-shadow: none; padding: 0.4in; max-width: none; }
+      .sheet-nav { display: none; }
+      .page-break { border: 0; page-break-before: always; break-before: page; margin: 0; }
+      .page-break::after { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <nav class="sheet-nav" aria-label="Corpus navigation">
+      <a href="/corpus">← All 10 Corpus Documents</a>
+      <div>
+        <button type="button" onclick="window.print()" style="cursor:pointer;padding:4px 10px;border-radius:6px;border:1px solid #cbd5e1;background:#f8fafc;font:600 12px system-ui;">Print / Save PDF</button>
+      </div>
+    </nav>
+    <header class="doc-head">
+      <span class="badge badge-train">doc01 · Train</span>
+      <span class="badge">Calculus I/II</span>
+      <span class="badge">1 page(s) · 1 graph(s)</span>
+      <h1>Fundamental Theorem of Calculus &amp; Substitution</h1>
+      <p class="meta-line">Handwriting stress test: Inline math in prose, definite integrals, u-substitution, boxed final answer, area graph</p>
+    </header>
+    <main>
+      <h2>1. Statement of the Fundamental Theorem of Calculus</h2>
+<p>Suppose \(f\) is continuous on the closed interval \([a, b]\). Then:</p>
+<ol>
+  <li>The accumulation function \(F(x) = \int_a^x f(t)\,dt\) is differentiable on \((a, b)\) and satisfies \(F'(x) = f(x)\).</li>
+  <li>If \(G\) is any antiderivative of \(f\) (so \(G' = f\)), then
+    \[\int_a^b f(x)\,dx = G(b) - G(a).\]
+  </li>
+</ol>
+
+<h2>2. Worked Example (Substitution Rule)</h2>
+<p>Evaluate the definite integral \(I = \int_0^{\sqrt{3}} x\sqrt{1 + x^2}\,dx\).</p>
+<p>Let \(u = 1 + x^2\), so \(du = 2x\,dx\) and \(x\,dx = \frac{1}{2}\,du\). Changing limits gives \(u(0) = 1\) and \(u(\sqrt{3}) = 4\):</p>
+\[
+  I = \frac{1}{2} \int_1^4 u^{1/2}\,du
+    = \frac{1}{2} \left[ \frac{2}{3} u^{3/2} \right]_1^4
+    = \frac{1}{3} \bigl(4^{3/2} - 1^{3/2}\bigr)
+    = \boxed{\frac{7}{3}}.
+\]
+
+<figure class="graph-box">
+  <svg class="math-graph" viewBox="0 0 420 220" role="img" aria-label="Graph of y = x sqrt(1 + x^2) with shaded area from x = 0 to x = sqrt(3)"><title>Graph of y = x sqrt(1 + x^2) with shaded area from x = 0 to x = sqrt(3)</title>
+    <defs>
+      <marker id="arr1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor"/>
+      </marker>
+    </defs>
+    <!-- Axes -->
+    <line x1="50" y1="185" x2="380" y2="185" stroke="currentColor" stroke-width="1.6" marker-end="url(#arr1)"/>
+    <line x1="70" y1="198" x2="70" y2="20" stroke="currentColor" stroke-width="1.6" marker-end="url(#arr1)"/>
+    <text x="386" y="190" font-size="14" font-style="italic" fill="currentColor">x</text>
+    <text x="64" y="14" font-size="14" font-style="italic" fill="currentColor">y</text>
+    <!-- Shaded region from x=0 (70) to x=sqrt(3) (~300) -->
+    <path d="M 70 185 Q 170 170 230 120 T 300 45 L 300 185 Z" fill="#3b82f6" fill-opacity="0.16"/>
+    <!-- Curve y = x*sqrt(1+x^2) -->
+    <path d="M 70 185 Q 170 170 230 120 T 300 45 L 325 22" fill="none" stroke="#1d4ed8" stroke-width="2.4"/>
+    <!-- Dashed bound at x = sqrt(3) -->
+    <line x1="300" y1="45" x2="300" y2="185" stroke="#1d4ed8" stroke-width="1.4" stroke-dasharray="5,4"/>
+    <circle cx="300" cy="45" r="3.5" fill="#1d4ed8"/>
+    <text x="64" y="202" font-size="12" fill="currentColor">0</text>
+    <text x="285" y="203" font-size="13" fill="currentColor">√3</text>
+    <text x="308" y="48" font-size="12" fill="#1d4ed8">(√3, 2√3)</text>
+    <text x="155" y="160" font-size="13" fill="#1d4ed8">Area = 7/3</text>
+    <text x="195" y="75" font-size="13" font-style="italic" fill="#1d4ed8">y = x√(1 + x²)</text>
+    </svg>
+  <figcaption>Figure 1: Shaded area under \(y = x\sqrt{1 + x^2}\) on \([0, \sqrt{3}]\).</figcaption>
+</figure>
+
+<p class="note"><strong>Check:</strong> By the Mean Value Theorem for Integrals, the average value on \([0, \sqrt{3}]\) is \(f_{\text{avg}} = \frac{7}{3\sqrt{3}} \approx 1.35\).</p>
+    </main>
+  </div>
+</body>
+</html>

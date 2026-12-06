@@ -1,0 +1,2031 @@
+/**
+ * Docling v2 Studio — Client Workbench
+ * Purely powered by local Docling v2 FastAPI backend.
+ */
+
+const state = {
+  info: null,
+  corpus: [],
+  stagedFile: null,
+  stagedPreviewUrl: null,
+  job: null,
+  rawBlocks: [],
+  editedBlocks: [],
+  currentPageIndex: 0,
+  scope: 'all', // 'all' | 'page'
+  activeTab: 'tab-rendered',
+  busy: false,
+  timerHandle: null,
+  timerStart: 0,
+};
+
+const el = {
+  runtimeMeta: document.getElementById('runtime-meta'),
+  pipelineSelect: document.getElementById('pipeline-select'),
+  openOptionsBtn: document.getElementById('open-options-btn'),
+  openCorpusBtn: document.getElementById('open-corpus-btn'),
+  corpusCount: document.getElementById('corpus-count'),
+  openHistoryBtn: document.getElementById('open-history-btn'),
+  historyCount: document.getElementById('history-count'),
+  convertBtn: document.getElementById('convert-btn'),
+  exportBtn: document.getElementById('export-btn'),
+  unloadBtn: document.getElementById('unload-btn'),
+  themeBtn: document.getElementById('theme-btn'),
+
+  errorBanner: document.getElementById('error-banner'),
+  errorMessage: document.getElementById('error-message'),
+  dismissErrorBtn: document.getElementById('dismiss-error-btn'),
+
+  progressWrap: document.getElementById('progress-bar-wrap'),
+  progressLabel: document.getElementById('progress-label'),
+  progressTimer: document.getElementById('progress-timer'),
+
+  currentFilename: document.getElementById('current-filename'),
+  openFileBtn: document.getElementById('open-file-btn'),
+  fileInput: document.getElementById('file-input'),
+  prevPageBtn: document.getElementById('prev-page-btn'),
+  nextPageBtn: document.getElementById('next-page-btn'),
+  pageIndicator: document.getElementById('page-indicator'),
+  overlayToggle: document.getElementById('overlay-toggle'),
+  zoomSelect: document.getElementById('zoom-select'),
+
+  dropzone: document.getElementById('dropzone'),
+  emptyDropState: document.getElementById('empty-drop-state'),
+  emptyOpenBtn: document.getElementById('empty-open-btn'),
+  stagedFileState: document.getElementById('staged-file-state'),
+  stagedName: document.getElementById('staged-name'),
+  stagedMeta: document.getElementById('staged-meta'),
+  stagedPreviewWrap: document.getElementById('staged-preview-wrap'),
+  stagedConvertBtn: document.getElementById('staged-convert-btn'),
+  stagedChangeBtn: document.getElementById('staged-change-btn'),
+
+  pageStage: document.getElementById('page-stage'),
+  pageCanvasWrap: document.getElementById('page-canvas-wrap'),
+  pageImage: document.getElementById('page-image'),
+  bboxOverlay: document.getElementById('bbox-overlay'),
+  bboxInspector: document.getElementById('bbox-inspector'),
+  bboxLabelBadge: document.getElementById('bbox-label-badge'),
+  bboxTextPreview: document.getElementById('bbox-text-preview'),
+  overlayLegend: document.getElementById('overlay-legend'),
+
+  jobStatsChip: document.getElementById('job-stats-chip'),
+  scopePageBtn: document.getElementById('scope-page-btn'),
+  scopeAllBtn: document.getElementById('scope-all-btn'),
+  reconvertBtn: document.getElementById('reconvert-btn'),
+  copyLmsBtn: document.getElementById('copy-lms-btn'),
+  copyActiveBtn: document.getElementById('copy-active-btn'),
+
+  wcagBar: document.getElementById('wcag-bar'),
+  wcagBadge: document.getElementById('wcag-badge'),
+  wcagSummaryText: document.getElementById('wcag-summary-text'),
+  wcagRefineCropsBtn: document.getElementById('wcag-refine-crops-btn'),
+  wcagEnrichFiguresBtn: document.getElementById('wcag-enrich-figures-btn'),
+  wcagAutofixBtn: document.getElementById('wcag-autofix-btn'),
+  wcagIssuesDetails: document.getElementById('wcag-issues-details'),
+  wcagIssuesSummary: document.getElementById('wcag-issues-summary'),
+  wcagIssuesList: document.getElementById('wcag-issues-list'),
+
+  tablist: document.getElementById('output-tablist'),
+  readerPrefsBar: document.getElementById('reader-prefs-bar'),
+  readerFontSelect: document.getElementById('reader-font-select'),
+  readerSizeSelect: document.getElementById('reader-size-select'),
+  readerSpacingBtn: document.getElementById('reader-spacing-btn'),
+  readerHcBtn: document.getElementById('reader-hc-btn'),
+  readerExpandBtn: document.getElementById('reader-expand-btn'),
+  renderedEmpty: document.getElementById('rendered-empty'),
+  renderedOutput: document.getElementById('rendered-output'),
+  nativeHtmlFrame: document.getElementById('native-html-frame'),
+  markdownOutput: document.getElementById('markdown-output'),
+  latexOutput: document.getElementById('latex-output'),
+  doclangOutput: document.getElementById('doclang-output'),
+  statsSummary: document.getElementById('stats-summary'),
+  figuresEnrichmentControls: document.getElementById('figures-enrichment-controls'),
+  figureVlmSelect: document.getElementById('figure-vlm-select'),
+  enrichAllFiguresBtn: document.getElementById('enrich-all-figures-btn'),
+  figuresGallery: document.getElementById('figures-gallery'),
+  jsonOutput: document.getElementById('json-output'),
+
+  optionsDialog: document.getElementById('options-dialog'),
+  pipelineDescriptionBox: document.getElementById('pipeline-description-box'),
+  optPageRange: document.getElementById('opt-page-range'),
+  optImagesScale: document.getElementById('opt-images-scale'),
+  optVlmEngine: document.getElementById('opt-vlm-engine'),
+  vlmEngineField: document.getElementById('vlm-engine-field'),
+  standardOptionsFieldset: document.getElementById('standard-options-fieldset'),
+  optOcr: document.getElementById('opt-ocr'),
+  optFormula: document.getElementById('opt-formula'),
+  optTable: document.getElementById('opt-table'),
+  optCode: document.getElementById('opt-code'),
+  optHybridCrop: document.getElementById('opt-hybrid-crop'),
+  optCropVlmField: document.getElementById('opt-crop-vlm-field'),
+  optCropVlm: document.getElementById('opt-crop-vlm'),
+  optFigureMode: document.getElementById('opt-figure-mode'),
+  optFigureVlmField: document.getElementById('opt-figure-vlm-field'),
+  optFigureVlm: document.getElementById('opt-figure-vlm'),
+  optWcagAutofix: document.getElementById('opt-wcag-autofix'),
+  optPicClass: document.getElementById('opt-pic-class'),
+  optPicDesc: document.getElementById('opt-pic-desc'),
+
+  exportDialog: document.getElementById('export-dialog'),
+  exportSummary: document.getElementById('export-summary'),
+  dlHtml: document.getElementById('dl-html'),
+  dlEpub: document.getElementById('dl-epub'),
+  dlLmsHtml: document.getElementById('dl-lms-html'),
+  dialogCopyLmsBtn: document.getElementById('dialog-copy-lms-btn'),
+  dlNativeHtml: document.getElementById('dl-native-html'),
+  dlMd: document.getElementById('dl-md'),
+  dlTex: document.getElementById('dl-tex'),
+  dlDoclang: document.getElementById('dl-doclang'),
+  dlJson: document.getElementById('dl-json'),
+
+  historyDialog: document.getElementById('history-dialog'),
+  historyList: document.getElementById('history-list'),
+
+  corpusDialog: document.getElementById('corpus-dialog'),
+  corpusList: document.getElementById('corpus-list'),
+
+  editorEmpty: document.getElementById('editor-empty'),
+  editorWorkspace: document.getElementById('editor-workspace'),
+  gtDocSelect: document.getElementById('gt-doc-select'),
+  gtCustomIdWrap: document.getElementById('gt-custom-id-wrap'),
+  gtCustomId: document.getElementById('gt-custom-id'),
+  gtSplitSelect: document.getElementById('gt-split-select'),
+  gtNotes: document.getElementById('gt-notes'),
+  gtAddBlockBtn: document.getElementById('gt-add-block-btn'),
+  gtResetBtn: document.getElementById('gt-reset-btn'),
+  gtSaveBtn: document.getElementById('gt-save-btn'),
+  gtSaveStatus: document.getElementById('gt-save-status'),
+  gtBlocksList: document.getElementById('gt-blocks-list'),
+
+  announcer: document.getElementById('status-announcer'),
+};
+
+const SAFE_HTML_TAGS = new Set([
+  'ARTICLE', 'SECTION', 'DIV', 'P', 'SPAN', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+  'UL', 'OL', 'LI', 'TABLE', 'CAPTION', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TH', 'TD',
+  'PRE', 'CODE', 'FIGURE', 'FIGCAPTION', 'IMG', 'DETAILS', 'SUMMARY',
+  'STRONG', 'EM', 'B', 'I', 'SUB', 'SUP', 'BR',
+]);
+
+const SAFE_HTML_ATTRS = new Set([
+  'id', 'class', 'scope', 'rowspan', 'colspan', 'src', 'alt', 'width', 'height', 'loading',
+  'tabindex', 'role', 'aria-label', 'aria-labelledby', 'open',
+  'data-page', 'data-label', 'data-ref',
+]);
+
+/**
+ * Safely insert backend-generated HTML using native Sanitizer API (`setHTML`)
+ * when available, with a strict allowlist DOMParser fallback for Safari/older engines.
+ */
+function safeSetDocumentHTML(target, htmlString) {
+  if ('setHTML' in Element.prototype) {
+    try {
+      target.setHTML(htmlString, {
+        sanitizer: {
+          elements: Array.from(SAFE_HTML_TAGS).map((t) => t.toLowerCase()),
+          attributes: Array.from(SAFE_HTML_ATTRS),
+        },
+      });
+      return;
+    } catch {
+      // Fall through to DOMParser allowlist sanitizer if browser sanitizer config differs
+    }
+  }
+
+  const parsed = new DOMParser().parseFromString(htmlString, 'text/html');
+  const sanitizeNode = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return document.createTextNode(node.textContent || '');
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      return null;
+    }
+    const tag = node.tagName.toUpperCase();
+    if (!SAFE_HTML_TAGS.has(tag)) {
+      return null;
+    }
+    const clean = document.createElement(tag.toLowerCase());
+    for (const attr of Array.from(node.attributes)) {
+      const name = attr.name.toLowerCase();
+      if (!SAFE_HTML_ATTRS.has(name)) continue;
+      if (name === 'src') {
+        const val = attr.value.trim();
+        if (!(val.startsWith('/api/jobs/') || val.startsWith('data:image/'))) {
+          continue;
+        }
+      }
+      clean.setAttribute(name, attr.value);
+    }
+    for (const child of Array.from(node.childNodes)) {
+      const sanitizedChild = sanitizeNode(child);
+      if (sanitizedChild) clean.appendChild(sanitizedChild);
+    }
+    return clean;
+  };
+
+  const frag = document.createDocumentFragment();
+  for (const child of Array.from(parsed.body.childNodes)) {
+    const sanitized = sanitizeNode(child);
+    if (sanitized) frag.appendChild(sanitized);
+  }
+  target.replaceChildren(frag);
+}
+
+function announce(msg) {
+  el.announcer.textContent = '';
+  requestAnimationFrame(() => {
+    el.announcer.textContent = msg;
+  });
+}
+
+function showError(msg) {
+  el.errorMessage.textContent = msg;
+  el.errorBanner.hidden = false;
+}
+
+function clearError() {
+  el.errorBanner.hidden = true;
+  el.errorMessage.textContent = '';
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function setBusy(isBusy, label = 'Converting with Docling v2…') {
+  state.busy = isBusy;
+  el.progressLabel.textContent = label;
+  el.progressWrap.hidden = !isBusy;
+  el.convertBtn.disabled = isBusy || (!state.stagedFile && !state.job);
+  el.stagedConvertBtn.disabled = isBusy;
+  el.reconvertBtn.disabled = isBusy;
+  el.unloadBtn.disabled = isBusy;
+
+  if (isBusy) {
+    state.timerStart = performance.now();
+    el.progressTimer.textContent = '0.0s';
+    clearInterval(state.timerHandle);
+    state.timerHandle = setInterval(() => {
+      const sec = (performance.now() - state.timerStart) / 1000;
+      el.progressTimer.textContent = `${sec.toFixed(1)}s`;
+    }, 100);
+  } else {
+    clearInterval(state.timerHandle);
+    state.timerHandle = null;
+  }
+}
+
+/* ---------------- Tabs (Accessible roving + focusgroup + beforematch) ---------------- */
+function initTabs() {
+  const tabs = Array.from(el.tablist.querySelectorAll('[role="tab"]'));
+  const panelFor = (tab) => document.getElementById(tab.id.replace(/^tab-/, 'panel-'));
+
+  function selectTab(targetTab, { moveFocus = false } = {}) {
+    state.activeTab = targetTab.id;
+    for (const tab of tabs) {
+      const isSelected = tab === targetTab;
+      tab.setAttribute('aria-selected', String(isSelected));
+      tab.toggleAttribute('focusgroupstart', isSelected);
+      tab.tabIndex = isSelected ? 0 : -1;
+
+      const panel = panelFor(tab);
+      if (!panel) continue;
+      if (isSelected) {
+        panel.hidden = false;
+        panel.tabIndex = 0;
+      } else {
+        panel.hidden = 'until-found';
+        panel.removeAttribute('tabindex');
+      }
+    }
+    targetTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (moveFocus) targetTab.focus();
+  }
+
+  for (const tab of tabs) {
+    const isInitial = tab.getAttribute('aria-selected') === 'true';
+    tab.tabIndex = isInitial ? 0 : -1;
+
+    tab.addEventListener('click', () => selectTab(tab));
+
+    // Keyboard navigation fallback for browsers without native focusgroup
+    tab.addEventListener('keydown', (e) => {
+      const idx = tabs.indexOf(tab);
+      let nextIdx = null;
+      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = tabs.length - 1;
+      if (nextIdx !== null) {
+        e.preventDefault();
+        selectTab(tabs[nextIdx], { moveFocus: true });
+      }
+    });
+
+    const panel = panelFor(tab);
+    if (panel) {
+      panel.addEventListener('beforematch', () => selectTab(tab));
+    }
+  }
+}
+
+/* ---------------- Native <dialog> light-dismiss fallback for Safari ---------------- */
+function initDialogs() {
+  for (const btn of document.querySelectorAll('[data-close-dialog]')) {
+    btn.addEventListener('click', () => {
+      const dlg = document.getElementById(btn.getAttribute('data-close-dialog'));
+      if (dlg && dlg.open) dlg.close();
+    });
+  }
+
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    const isOutside = (e, dialog) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+      let pressedOutside = false;
+      dialog.addEventListener('pointerdown', (e) => {
+        pressedOutside = isOutside(e, dialog);
+      });
+      dialog.addEventListener('pointerup', (e) => {
+        if (pressedOutside && isOutside(e, dialog)) dialog.close();
+      });
+    }
+  }
+}
+
+/* ---------------- Pipeline & Info Initialization ---------------- */
+async function loadRuntimeInfo() {
+  try {
+    const res = await fetch('/api/info');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const info = await res.json();
+    state.info = info;
+
+    const hw = info.hardware;
+    const parts = [`Docling ${hw.docling_version}`];
+    if (hw.is_apple_silicon) parts.push('Apple Silicon');
+    if (hw.has_mlx) parts.push('MLX ready');
+    if (hw.ram_gb) parts.push(`${hw.ram_gb} GB RAM`);
+    el.runtimeMeta.textContent = parts.join(' · ');
+
+    el.pipelineSelect.replaceChildren();
+    for (const pipe of info.pipelines) {
+      const opt = document.createElement('option');
+      opt.value = pipe.id;
+      opt.textContent = `${pipe.name} (${pipe.ram_hint})`;
+      el.pipelineSelect.appendChild(opt);
+    }
+    populateVisionModelSelects(info.vision_models || []);
+    updatePipelineOptionsVisibility();
+  } catch (err) {
+    el.runtimeMeta.textContent = 'Backend unreachable';
+    showError(`Could not reach Docling v2 backend: ${err.message}`);
+  }
+}
+
+function populateVisionModelSelects(visionModels) {
+  for (const sel of [el.optFigureVlm, el.figureVlmSelect, el.optCropVlm]) {
+    if (!sel) continue;
+    sel.replaceChildren();
+    if (visionModels.length > 0) {
+      const autoOpt = document.createElement('option');
+      autoOpt.value = 'auto';
+      const defaultHint = visionModels[0].name;
+      autoOpt.textContent = `Auto (${defaultHint})`;
+      sel.appendChild(autoOpt);
+      for (const vm of visionModels) {
+        const opt = document.createElement('option');
+        opt.value = vm.id;
+        const sizeLabel = vm.size_gb ? ` · ${vm.size_gb} GB` : '';
+        opt.textContent = `${vm.name}${sizeLabel}`;
+        sel.appendChild(opt);
+      }
+    } else {
+      const ctxOpt = document.createElement('option');
+      ctxOpt.value = '__context__';
+      ctxOpt.textContent = 'Unavailable (No local Ollama VLM found)';
+      sel.appendChild(ctxOpt);
+    }
+  }
+}
+
+function updatePipelineOptionsVisibility() {
+  const pid = el.pipelineSelect.value;
+  const isStandard = pid === 'standard';
+  const isFixedMlx = pid === 'granite_docling_v2_2b_mlx_4bit' || pid === 'granite_docling_v2_500m_personal_mlx';
+  el.standardOptionsFieldset.hidden = !isStandard;
+  el.vlmEngineField.hidden = isStandard || isFixedMlx;
+  if (el.optFigureVlmField && el.optFigureMode) {
+    el.optFigureVlmField.hidden = el.optFigureMode.value !== 'vlm';
+  }
+
+  const meta = state.info?.pipelines?.find((p) => p.id === pid);
+  if (meta) {
+    el.pipelineDescriptionBox.replaceChildren();
+    const strong = document.createElement('strong');
+    strong.textContent = `${meta.name} — ${meta.badge}`;
+    const p = document.createElement('p');
+    p.style.margin = '0.3rem 0 0';
+    p.textContent = `${meta.description} (${meta.ram_hint} · Model: ${meta.model_id})`;
+    el.pipelineDescriptionBox.append(strong, p);
+  }
+}
+
+/* ---------------- Staging Files & Drag-and-Drop ---------------- */
+function stageFile(file) {
+  if (!file) return;
+  clearError();
+  if (state.stagedPreviewUrl) {
+    URL.revokeObjectURL(state.stagedPreviewUrl);
+    state.stagedPreviewUrl = null;
+  }
+  state.stagedFile = file;
+  el.currentFilename.textContent = file.name;
+  el.convertBtn.disabled = state.busy;
+
+  // Show staged card if no job is currently open, otherwise keep workspace ready
+  el.emptyDropState.hidden = true;
+  el.pageStage.hidden = true;
+  el.overlayLegend.hidden = true;
+  el.stagedFileState.hidden = false;
+
+  el.stagedName.textContent = file.name;
+  el.stagedMeta.textContent = `${formatBytes(file.size)} · Ready to convert with ${el.pipelineSelect.selectedOptions[0]?.textContent || el.pipelineSelect.value}`;
+  el.stagedPreviewWrap.replaceChildren();
+
+  if (file.type.startsWith('image/')) {
+    const url = URL.createObjectURL(file);
+    state.stagedPreviewUrl = url;
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = `Preview of ${file.name}`;
+    el.stagedPreviewWrap.appendChild(img);
+  }
+  announce(`Selected ${file.name}. Ready to convert.`);
+}
+
+function collectConversionFormData(includeFile = true) {
+  const fd = new FormData();
+  if (includeFile && state.stagedFile) {
+    fd.append('file', state.stagedFile);
+  }
+  fd.append('pipeline', el.pipelineSelect.value);
+  fd.append('vlm_engine', el.optVlmEngine.value);
+  fd.append('do_ocr', String(el.optOcr.checked));
+  fd.append('do_formula_enrichment', String(el.optFormula.checked));
+  fd.append('do_table_structure', String(el.optTable.checked));
+  fd.append('do_code_enrichment', String(el.optCode.checked));
+  fd.append('do_picture_classification', String(el.optPicClass.checked));
+  fd.append('do_picture_description', String(el.optPicDesc.checked));
+  fd.append('figure_enrichment_mode', el.optFigureMode ? el.optFigureMode.value : 'context');
+  const vlmVal = el.optFigureVlm?.value && el.optFigureVlm.value !== '__context__' ? el.optFigureVlm.value : 'auto';
+  fd.append('figure_vlm_model', vlmVal);
+  fd.append('auto_fix_wcag', String(el.optWcagAutofix ? el.optWcagAutofix.checked : true));
+  fd.append('hybrid_crop_ocr', String(el.optHybridCrop ? el.optHybridCrop.checked : false));
+  const cropVlmVal = el.optCropVlm?.value && el.optCropVlm.value !== '__context__' ? el.optCropVlm.value : 'auto';
+  fd.append('crop_vlm_model', cropVlmVal);
+  fd.append('images_scale', el.optImagesScale.value);
+  fd.append('page_range', el.optPageRange.value.trim());
+  return fd;
+}
+
+async function runConversion({ reconvertExisting = false } = {}) {
+  if (state.busy) return;
+  clearError();
+
+  const pipeName = el.pipelineSelect.selectedOptions[0]?.textContent || el.pipelineSelect.value;
+  let endpoint = '/api/convert';
+  let formData;
+
+  if (reconvertExisting && state.job) {
+    endpoint = `/api/jobs/${encodeURIComponent(state.job.job_id)}/reconvert`;
+    formData = collectConversionFormData(false);
+    setBusy(true, `Re-converting ${state.job.filename} with ${pipeName}…`);
+  } else if (state.stagedFile) {
+    formData = collectConversionFormData(true);
+    setBusy(true, `Converting ${state.stagedFile.name} with ${pipeName} (first run downloads model weights)…`);
+  } else if (state.job) {
+    endpoint = `/api/jobs/${encodeURIComponent(state.job.job_id)}/reconvert`;
+    formData = collectConversionFormData(false);
+    setBusy(true, `Re-converting ${state.job.filename} with ${pipeName}…`);
+  } else {
+    return;
+  }
+
+  try {
+    const res = await fetch(endpoint, { method: 'POST', body: formData });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.detail || `Conversion failed (HTTP ${res.status})`);
+    }
+    state.stagedFile = null;
+    loadJobIntoView(data);
+    refreshHistory();
+    announce(`Converted ${data.filename} in ${data.elapsed_seconds} seconds.`);
+  } catch (err) {
+    showError(err.message || 'Conversion failed.');
+    announce(`Conversion failed: ${err.message}`);
+  } finally {
+    setBusy(false);
+  }
+}
+
+/* ---------------- Rendering Conversion Results ---------------- */
+function labelCategory(label) {
+  const l = String(label || '').toLowerCase();
+  if (l.includes('header') || l === 'title') return 'heading';
+  if (l.includes('formula')) return 'formula';
+  if (l.includes('table')) return 'table';
+  if (l.includes('picture') || l.includes('figure')) return 'picture';
+  return 'text';
+}
+
+function boxColorVar(category) {
+  return `var(--box-${category})`;
+}
+
+function loadJobIntoView(job) {
+  state.job = job;
+  state.currentPageIndex = 0;
+
+  document.title = `${job.filename} — Docling v2 Studio`;
+  el.currentFilename.textContent = job.filename;
+  el.jobStatsChip.hidden = false;
+  el.jobStatsChip.textContent = `${job.pipeline_name} (${job.resolved_engine}) · ${job.elapsed_seconds}s · ${job.page_count}p`;
+  if (job.warnings?.length) {
+    showError(`Docling reported warnings: ${job.warnings.join(' | ')}`);
+  }
+  el.exportBtn.disabled = false;
+  if (el.copyLmsBtn) el.copyLmsBtn.disabled = false;
+  el.copyActiveBtn.disabled = false;
+  el.reconvertBtn.hidden = false;
+  el.convertBtn.disabled = false;
+
+  el.emptyDropState.hidden = true;
+  el.stagedFileState.hidden = true;
+  el.pageStage.hidden = job.pages.length === 0;
+  el.overlayLegend.hidden = job.pages.length === 0;
+
+  // Wire export links
+  const base = `/api/jobs/${encodeURIComponent(job.job_id)}/export`;
+  el.exportSummary.textContent = `${job.filename} · ${job.pipeline_name} · ${job.page_count} page(s) · ${job.figures.length} figure(s)`;
+  el.dlHtml.href = `${base}/html`;
+  if (el.dlEpub) el.dlEpub.href = `${base}/epub`;
+  if (el.dlLmsHtml) el.dlLmsHtml.href = `${base}/lms_html`;
+  el.dlNativeHtml.href = `${base}/native_html`;
+  el.dlMd.href = `${base}/md`;
+  el.dlTex.href = `${base}/tex`;
+  el.dlDoclang.href = `${base}/doclang`;
+  el.dlJson.href = `${base}/json`;
+
+  renderCurrentPage();
+  renderWcagAudit();
+  renderOutputs();
+  renderStatsAndFigures();
+  loadJobBlocksForEditor(job);
+}
+
+function focusReferenceInWorkspace(ref, pageNo) {
+  highlightBboxByRef(ref, pageNo);
+  if (!ref) return;
+  if (state.activeTab === 'tab-editor') {
+    const card = el.gtBlocksList.querySelector(`[data-ref="${CSS.escape(ref)}"]`);
+    if (card) {
+      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const firstInput = card.querySelector('textarea, input, select');
+      firstInput?.focus();
+    }
+    return;
+  }
+  document.getElementById('tab-rendered')?.click();
+  for (const prev of el.renderedOutput.querySelectorAll('.is-highlighted')) {
+    prev.classList.remove('is-highlighted');
+  }
+  const match = el.renderedOutput.querySelector(`[data-ref="${CSS.escape(ref)}"]`);
+  if (match) {
+    match.classList.add('is-highlighted');
+    match.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+}
+
+function renderWcagAudit() {
+  const job = state.job;
+  const audit = job?.wcag_audit;
+  if (!job || !audit || !el.wcagBar) {
+    if (el.wcagBar) el.wcagBar.hidden = true;
+    return;
+  }
+  el.wcagBar.hidden = false;
+
+  const { score, status, counts = {}, issues = [] } = audit;
+  el.wcagBadge.dataset.status = status;
+  const statusMark = status === 'pass' ? '✓ Pass' : status === 'needs_review' ? '! Review' : '✕ Issues';
+  el.wcagBadge.textContent = `WCAG 2.2 AA · ${score}% ${statusMark}`;
+
+  const summaryParts = [`${counts.passed ?? 0} checks passed`];
+  if (counts.errors) summaryParts.push(`${counts.errors} error(s)`);
+  if (counts.warnings) summaryParts.push(`${counts.warnings} warning(s)`);
+  el.wcagSummaryText.textContent = summaryParts.join(' · ');
+
+  const hasVlm = (state.info?.vision_models || []).length > 0;
+  const flaggedCount = (job.flagged_crops || []).length;
+  if (el.wcagRefineCropsBtn) {
+    el.wcagRefineCropsBtn.hidden = !(hasVlm && flaggedCount > 0);
+    el.wcagRefineCropsBtn.textContent = `Refine ${flaggedCount} Flagged Crop${flaggedCount === 1 ? '' : 's'}`;
+  }
+  el.wcagEnrichFiguresBtn.hidden = (job.figures || []).length === 0;
+  el.wcagEnrichFiguresBtn.textContent = hasVlm ? 'Enrich Figures (VLM)' : 'Enrich Figures';
+  el.wcagAutofixBtn.hidden = !(counts.auto_fixable > 0);
+
+  el.wcagIssuesList.replaceChildren();
+  if (!issues.length) {
+    el.wcagIssuesDetails.hidden = true;
+    el.wcagIssuesDetails.open = false;
+    return;
+  }
+
+  el.wcagIssuesDetails.hidden = false;
+  el.wcagIssuesSummary.textContent = `Inspect ${issues.length} accessibility item(s)`;
+  issues.forEach((issue, idx) => {
+    const li = document.createElement('li');
+    li.className = 'wcag-issue-row';
+    li.dataset.severity = issue.severity;
+
+    const textDiv = document.createElement('div');
+    textDiv.className = 'wcag-issue-text';
+    const crit = document.createElement('span');
+    crit.className = 'wcag-issue-criterion';
+    const sevTag = issue.severity === 'error' ? 'Error' : 'Review';
+    crit.textContent = `[${sevTag} · ${issue.criterion} · p.${issue.page_no}]`;
+    const msg = document.createElement('span');
+    msg.textContent = `${issue.message} `;
+    textDiv.append(crit, msg);
+
+    li.appendChild(textDiv);
+    if (issue.self_ref) {
+      const jumpBtn = document.createElement('button');
+      jumpBtn.type = 'button';
+      jumpBtn.className = 'btn btn-ghost btn-sm';
+      jumpBtn.textContent = 'Locate';
+      jumpBtn.setAttribute('aria-label', `Locate accessibility item ${idx + 1} on page ${issue.page_no}`);
+      jumpBtn.addEventListener('click', () => focusReferenceInWorkspace(issue.self_ref, issue.page_no));
+      li.appendChild(jumpBtn);
+    }
+    el.wcagIssuesList.appendChild(li);
+  });
+}
+
+async function runFigureEnrichment({ targetRef = null } = {}) {
+  if (!state.job || state.busy) return;
+  clearError();
+  const chosenVlm = el.figureVlmSelect?.value || el.optFigureVlm?.value || 'auto';
+  const useVlm = chosenVlm !== '__context__' && (state.info?.vision_models || []).length > 0;
+  const mode = useVlm ? 'vlm' : 'context';
+  const label = useVlm
+    ? `Describing figure(s) with local vision model (${chosenVlm === 'auto' ? state.info.vision_models[0].name : chosenVlm})…`
+    : 'Synthesizing context-grounded figure descriptions…';
+
+  setBusy(true, label);
+  try {
+    const res = await fetch(`/api/jobs/${encodeURIComponent(state.job.job_id)}/enrich-figures`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode,
+        vlm_model: useVlm ? chosenVlm : 'auto',
+        target_ref: targetRef,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    const summary = data.enrichment_summary || {};
+    loadJobIntoView(data);
+    announce(
+      `Enriched ${summary.enriched ?? 0} figure(s) using ${summary.model_used || summary.mode_used || mode}.`,
+    );
+  } catch (err) {
+    showError(`Figure enrichment failed: ${err.message}`);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function runWcagAutofix() {
+  if (!state.job || state.busy) return;
+  clearError();
+  setBusy(true, 'Applying WCAG 2.2 AA structural auto-remediations…');
+  try {
+    const res = await fetch(`/api/jobs/${encodeURIComponent(state.job.job_id)}/wcag-autofix`, {
+      method: 'POST',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    const fixes = data.remediation_summary?.fixes_applied || [];
+    loadJobIntoView(data);
+    announce(fixes.length ? `Applied ${fixes.length} WCAG auto-fix(es).` : 'WCAG structure checked.');
+  } catch (err) {
+    showError(`WCAG auto-fix failed: ${err.message}`);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function runHybridCropRefine() {
+  if (!state.job || state.busy) return;
+  clearError();
+  const chosenModel = el.optCropVlm?.value && el.optCropVlm.value !== '__context__' ? el.optCropVlm.value : 'auto';
+  setBusy(true, 'Re-reading flagged equation & handwriting crops with specialist VLM…');
+  try {
+    const res = await fetch(`/api/jobs/${encodeURIComponent(state.job.job_id)}/hybrid-refine`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: chosenModel, max_crops: 8 }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    const cr = data.crop_refinement || {};
+    loadJobIntoView(data);
+    announce(
+      `Refined ${cr.refined_count ?? 0} of ${cr.flagged_count ?? 0} flagged crop(s) using ${cr.model_used || 'specialist VLM'}.`,
+    );
+  } catch (err) {
+    showError(`Crop refinement failed: ${err.message}`);
+  } finally {
+    setBusy(false);
+  }
+}
+
+function activePageNumber() {
+  if (!state.job || !state.job.pages.length) return 1;
+  return state.job.pages[state.currentPageIndex]?.page_no ?? 1;
+}
+
+function renderCurrentPage() {
+  const job = state.job;
+  if (!job || !job.pages.length) {
+    el.prevPageBtn.disabled = true;
+    el.nextPageBtn.disabled = true;
+    el.pageIndicator.textContent = '0 / 0';
+    return;
+  }
+
+  const total = job.pages.length;
+  state.currentPageIndex = Math.max(0, Math.min(total - 1, state.currentPageIndex));
+  const page = job.pages[state.currentPageIndex];
+
+  el.prevPageBtn.disabled = state.currentPageIndex <= 0;
+  el.nextPageBtn.disabled = state.currentPageIndex >= total - 1;
+  el.pageIndicator.textContent = `${state.currentPageIndex + 1} / ${total}`;
+
+  el.pageImage.src = page.url;
+  el.pageImage.alt = `Original page ${page.page_no} of ${job.filename}`;
+  applyZoom();
+  renderBoundingBoxes(page);
+}
+
+function applyZoom() {
+  const mode = el.zoomSelect.value;
+  if (mode === 'fit') {
+    el.pageCanvasWrap.classList.add('zoom-fit');
+    el.pageImage.style.width = '';
+  } else {
+    el.pageCanvasWrap.classList.remove('zoom-fit');
+    const scale = parseFloat(mode);
+    const page = state.job?.pages?.[state.currentPageIndex];
+    const baseWidth = page?.width ? Math.min(page.width * 0.55, 760) : 680;
+    el.pageImage.style.width = `${Math.round(baseWidth * scale)}px`;
+  }
+}
+
+function renderBoundingBoxes(page) {
+  const svg = el.bboxOverlay;
+  svg.replaceChildren();
+  el.bboxInspector.hidden = true;
+
+  if (!el.overlayToggle.checked || !state.job) {
+    svg.hidden = true;
+    return;
+  }
+  svg.hidden = false;
+  svg.setAttribute('viewBox', '0 0 1000 1000');
+  svg.setAttribute('preserveAspectRatio', 'none');
+
+  const pageElements = (state.job.elements || []).filter((item) => item.page_no === page.page_no);
+  const NS = 'http://www.w3.org/2000/svg';
+
+  for (const item of pageElements) {
+    const { x0, y0, x1, y1 } = item.bbox;
+    const w = Math.max(2, (x1 - x0) * 1000);
+    const h = Math.max(2, (y1 - y0) * 1000);
+    const cat = labelCategory(item.label);
+    const color = boxColorVar(cat);
+
+    const rect = document.createElementNS(NS, 'rect');
+    rect.setAttribute('x', String(x0 * 1000));
+    rect.setAttribute('y', String(y0 * 1000));
+    rect.setAttribute('width', String(w));
+    rect.setAttribute('height', String(h));
+    rect.setAttribute('class', 'bbox-rect');
+    rect.setAttribute('stroke', color);
+    rect.setAttribute('fill', color);
+
+    const title = document.createElementNS(NS, 'title');
+    title.textContent = `${item.label}: ${item.text || '(no text)'}`;
+    rect.appendChild(title);
+
+    const highlight = () => {
+      for (const prev of svg.querySelectorAll('.is-active')) prev.classList.remove('is-active');
+      rect.classList.add('is-active');
+      el.bboxLabelBadge.textContent = item.label;
+      el.bboxTextPreview.textContent = item.text || '(no text preview)';
+      el.bboxInspector.hidden = false;
+
+      // Also highlight matching element in rendered view if present
+      for (const prev of el.renderedOutput.querySelectorAll('.is-highlighted')) {
+        prev.classList.remove('is-highlighted');
+      }
+      if (item.self_ref) {
+        const match = el.renderedOutput.querySelector(`[data-ref="${CSS.escape(item.self_ref)}"]`);
+        if (match) {
+          match.classList.add('is-highlighted');
+          match.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }
+    };
+
+    rect.addEventListener('click', highlight);
+    svg.appendChild(rect);
+  }
+}
+
+async function renderOutputs() {
+  const job = state.job;
+  if (!job) return;
+
+  const pno = String(activePageNumber());
+  const usePage = state.scope === 'page';
+
+  const accessibleHtml = usePage
+    ? (job.outputs.accessible_html_by_page?.[pno] ?? job.outputs.accessible_html)
+    : job.outputs.accessible_html;
+  const nativeHtml = usePage
+    ? (job.outputs.native_html_by_page?.[pno] || job.outputs.native_html)
+    : job.outputs.native_html;
+  const markdown = usePage
+    ? (job.outputs.markdown_by_page?.[pno] ?? job.outputs.markdown)
+    : job.outputs.markdown;
+
+  el.renderedEmpty.hidden = true;
+  if (el.readerPrefsBar) el.readerPrefsBar.hidden = false;
+  el.renderedOutput.hidden = false;
+  safeSetDocumentHTML(
+    el.renderedOutput,
+    accessibleHtml || '<p class="muted">No elements detected on this page.</p>',
+  );
+  if (el.readerExpandBtn) {
+    const detailsEls = el.renderedOutput.querySelectorAll('details.doc-figure-details');
+    el.readerExpandBtn.hidden = detailsEls.length === 0;
+    const expanded = el.readerExpandBtn.getAttribute('aria-pressed') === 'true';
+    for (const d of detailsEls) d.open = expanded;
+  }
+
+  // Typeset MathJax formulas asynchronously if MathJax is loaded
+  if (window.MathJax?.typesetPromise) {
+    try {
+      window.MathJax.typesetClear?.([el.renderedOutput]);
+      await window.MathJax.typesetPromise([el.renderedOutput]);
+    } catch {
+      // Non-fatal: formulas still display as raw LaTeX
+    }
+  }
+
+  // Native unmodified Docling HTML inside sandboxed iframe
+  el.nativeHtmlFrame.srcdoc = nativeHtml || '<p>No HTML output.</p>';
+
+  el.markdownOutput.textContent = markdown || '(empty)';
+  el.latexOutput.textContent = job.outputs.latex || '(empty)';
+  el.doclangOutput.textContent = job.outputs.doclang || '(DocLang not available for this document)';
+  el.jsonOutput.textContent = JSON.stringify(job.outputs.json, null, 2);
+}
+
+function renderStatsAndFigures() {
+  const job = state.job;
+  if (!job) return;
+
+  el.statsSummary.replaceChildren();
+  const baseStats = [
+    ['Pages', job.page_count],
+    ['Elapsed', `${job.elapsed_seconds}s`],
+    ['Figures', job.figures.length],
+    ['Engine', job.resolved_engine],
+  ];
+  for (const [label, val] of baseStats) {
+    el.statsSummary.appendChild(makeStatCard(label, val));
+  }
+  for (const [label, count] of Object.entries(job.element_counts || {})) {
+    el.statsSummary.appendChild(makeStatCard(label.replace(/_/g, ' '), count));
+  }
+
+  el.figuresGallery.replaceChildren();
+  if (el.figuresEnrichmentControls) {
+    el.figuresEnrichmentControls.hidden = job.figures.length === 0;
+  }
+  if (!job.figures.length) {
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = 'No pictures or figures were extracted from this document.';
+    el.figuresGallery.appendChild(p);
+    return;
+  }
+
+  for (const fig of job.figures) {
+    const card = document.createElement('article');
+    card.className = 'figure-card';
+    if (fig.url) {
+      const img = document.createElement('img');
+      img.src = fig.url;
+      img.alt = fig.alt || fig.caption || fig.description || `Figure ${fig.index} on page ${fig.page_no}`;
+      if (fig.width && fig.height) {
+        img.width = fig.width;
+        img.height = fig.height;
+      }
+      img.loading = 'lazy';
+      card.appendChild(img);
+    }
+    const body = document.createElement('div');
+    body.className = 'figure-card-body';
+
+    const meta = document.createElement('div');
+    meta.className = 'figure-card-meta';
+    const clsPart = fig.classification ? ` · ${fig.classification}` : '';
+    meta.textContent = `Figure ${fig.index} · Page ${fig.page_no}` + (fig.width ? ` · ${fig.width}×${fig.height}px` : '') + clsPart;
+    body.appendChild(meta);
+
+    if (fig.alt) {
+      const altRow = document.createElement('div');
+      altRow.className = 'figure-card-field';
+      const st = document.createElement('strong');
+      st.textContent = 'Short alt: ';
+      altRow.append(st, document.createTextNode(fig.alt));
+      body.appendChild(altRow);
+    }
+    if (fig.caption) {
+      const capRow = document.createElement('div');
+      capRow.className = 'figure-card-field';
+      const st = document.createElement('strong');
+      st.textContent = 'Caption: ';
+      capRow.append(st, document.createTextNode(fig.caption));
+      body.appendChild(capRow);
+    }
+    if (fig.description) {
+      const det = document.createElement('details');
+      det.className = 'doc-figure-details';
+      const sum = document.createElement('summary');
+      sum.textContent = 'Visual description';
+      const p = document.createElement('p');
+      p.textContent = fig.description;
+      det.append(sum, p);
+      body.appendChild(det);
+    }
+    if (fig.chart_table_html) {
+      const detTbl = document.createElement('details');
+      detTbl.className = 'doc-figure-details';
+      const sumTbl = document.createElement('summary');
+      sumTbl.textContent = 'Extracted chart data table';
+      const wrapTbl = document.createElement('div');
+      safeSetDocumentHTML(wrapTbl, fig.chart_table_html);
+      detTbl.append(sumTbl, wrapTbl);
+      body.appendChild(detTbl);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'figure-card-actions';
+    const descBtn = document.createElement('button');
+    descBtn.type = 'button';
+    descBtn.className = 'btn btn-secondary btn-sm';
+    const hasVlm = (state.info?.vision_models || []).length > 0;
+    descBtn.textContent = hasVlm ? 'Describe with VLM' : 'Refresh Description';
+    descBtn.setAttribute(
+      'aria-label',
+      `${descBtn.textContent} for Figure ${fig.index}`,
+    );
+    descBtn.addEventListener('click', () => runFigureEnrichment({ targetRef: fig.self_ref }));
+    actions.appendChild(descBtn);
+    body.appendChild(actions);
+
+    card.appendChild(body);
+    el.figuresGallery.appendChild(card);
+  }
+}
+
+function makeStatCard(label, value) {
+  const div = document.createElement('div');
+  div.className = 'stat-card';
+  const v = document.createElement('div');
+  v.className = 'stat-val';
+  v.textContent = String(value);
+  const l = document.createElement('div');
+  l.className = 'stat-lbl';
+  l.textContent = String(label);
+  div.append(v, l);
+  return div;
+}
+
+/* ---------------- History ---------------- */
+async function refreshHistory() {
+  try {
+    const res = await fetch('/api/jobs');
+    if (!res.ok) return;
+    const { jobs } = await res.json();
+    el.historyCount.textContent = String(jobs.length);
+
+    el.historyList.replaceChildren();
+    if (!jobs.length) {
+      const p = document.createElement('p');
+      p.className = 'muted';
+      p.textContent = 'No saved conversions yet.';
+      el.historyList.appendChild(p);
+      return;
+    }
+
+    for (const item of jobs) {
+      const row = document.createElement('div');
+      row.className = 'history-item';
+
+      const info = document.createElement('div');
+      info.className = 'history-item-info';
+      const title = document.createElement('div');
+      title.className = 'history-item-title';
+      title.textContent = item.filename;
+      const meta = document.createElement('div');
+      meta.className = 'history-item-meta';
+      meta.textContent = `${item.pipeline_name} (${item.resolved_engine}) · ${item.page_count}p · ${item.elapsed_seconds}s`;
+      info.append(title, meta);
+
+      const actions = document.createElement('div');
+      actions.className = 'history-item-actions';
+
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'btn btn-secondary btn-sm';
+      openBtn.textContent = 'Open';
+      openBtn.addEventListener('click', async () => {
+        try {
+          const r = await fetch(`/api/jobs/${encodeURIComponent(item.job_id)}`);
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const full = await r.json();
+          loadJobIntoView(full);
+          el.historyDialog.close();
+          announce(`Opened ${full.filename}.`);
+        } catch (err) {
+          showError(`Could not open job: ${err.message}`);
+        }
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn btn-ghost btn-sm';
+      delBtn.textContent = 'Delete';
+      delBtn.setAttribute('aria-label', `Delete ${item.filename}`);
+      delBtn.addEventListener('click', async () => {
+        await fetch(`/api/jobs/${encodeURIComponent(item.job_id)}`, { method: 'DELETE' });
+        refreshHistory();
+      });
+
+      actions.append(openBtn, delBtn);
+      row.append(info, actions);
+      el.historyList.appendChild(row);
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
+/* ---------------- Copy Active Output ---------------- */
+async function copyActiveTabContent() {
+  const job = state.job;
+  if (!job) return;
+  let text = '';
+  const pno = String(activePageNumber());
+  const usePage = state.scope === 'page';
+
+  switch (state.activeTab) {
+    case 'tab-rendered':
+      text = usePage
+        ? (job.outputs.accessible_html_by_page?.[pno] ?? job.outputs.accessible_html)
+        : job.outputs.accessible_html;
+      break;
+    case 'tab-native':
+      text = usePage
+        ? (job.outputs.native_html_by_page?.[pno] || job.outputs.native_html)
+        : job.outputs.native_html;
+      break;
+    case 'tab-markdown':
+      text = usePage
+        ? (job.outputs.markdown_by_page?.[pno] ?? job.outputs.markdown)
+        : job.outputs.markdown;
+      break;
+    case 'tab-latex':
+      text = job.outputs.latex;
+      break;
+    case 'tab-doclang':
+      text = job.outputs.doclang;
+      break;
+    case 'tab-json':
+      text = JSON.stringify(job.outputs.json, null, 2);
+      break;
+    default:
+      text = job.outputs.markdown;
+  }
+
+  try {
+    await navigator.clipboard.writeText(text);
+    const prev = el.copyActiveBtn.textContent;
+    el.copyActiveBtn.textContent = 'Copied';
+    announce('Copied output to clipboard.');
+    setTimeout(() => {
+      el.copyActiveBtn.textContent = prev;
+    }, 1400);
+  } catch (err) {
+    showError(`Clipboard copy failed: ${err.message}`);
+  }
+}
+
+async function copyLmsHtml(triggerBtn) {
+  const job = state.job;
+  if (!job) return;
+  clearError();
+  try {
+    let lmsHtml = job.outputs?.lms_html || '';
+    if (!lmsHtml) {
+      const res = await fetch(`/api/jobs/${encodeURIComponent(job.job_id)}/export/lms_html`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      lmsHtml = await res.text();
+    }
+    await navigator.clipboard.writeText(lmsHtml);
+    if (triggerBtn) {
+      const prev = triggerBtn.textContent;
+      triggerBtn.textContent = 'Copied for LMS!';
+      setTimeout(() => {
+        triggerBtn.textContent = prev;
+      }, 1500);
+    }
+    announce('Copied sanitizer-safe Canvas and LMS HTML snippet to clipboard.');
+  } catch (err) {
+    showError(`Copy for Canvas / LMS failed: ${err.message}`);
+  }
+}
+
+function initReaderPrefs() {
+  const applyPrefs = () => {
+    const font = el.readerFontSelect?.value || 'sans';
+    const size = parseFloat(el.readerSizeSelect?.value || '1');
+    const spacing = el.readerSpacingBtn?.getAttribute('aria-pressed') === 'true';
+    const hc = el.readerHcBtn?.getAttribute('aria-pressed') === 'true';
+
+    if (font === 'sans') delete el.renderedOutput.dataset.font;
+    else el.renderedOutput.dataset.font = font;
+
+    el.renderedOutput.style.fontSize = size === 1 ? '' : `${size}rem`;
+
+    if (spacing) el.renderedOutput.dataset.spacing = 'wide';
+    else delete el.renderedOutput.dataset.spacing;
+
+    if (hc) el.renderedOutput.dataset.contrast = 'hc';
+    else delete el.renderedOutput.dataset.contrast;
+  };
+
+  el.readerFontSelect?.addEventListener('change', applyPrefs);
+  el.readerSizeSelect?.addEventListener('change', applyPrefs);
+  el.readerSpacingBtn?.addEventListener('click', () => {
+    const next = el.readerSpacingBtn.getAttribute('aria-pressed') !== 'true';
+    el.readerSpacingBtn.setAttribute('aria-pressed', String(next));
+    applyPrefs();
+    announce(next ? 'Enabled WCAG 1.4.12 text spacing.' : 'Disabled extra text spacing.');
+  });
+  el.readerHcBtn?.addEventListener('click', () => {
+    const next = el.readerHcBtn.getAttribute('aria-pressed') !== 'true';
+    el.readerHcBtn.setAttribute('aria-pressed', String(next));
+    applyPrefs();
+    announce(next ? 'Enabled high-contrast reader preview.' : 'Disabled high-contrast reader preview.');
+  });
+  el.readerExpandBtn?.addEventListener('click', () => {
+    const next = el.readerExpandBtn.getAttribute('aria-pressed') !== 'true';
+    el.readerExpandBtn.setAttribute('aria-pressed', String(next));
+    el.readerExpandBtn.textContent = next ? 'Collapse Descriptions' : 'Expand Descriptions';
+    for (const d of el.renderedOutput.querySelectorAll('details.doc-figure-details')) {
+      d.open = next;
+    }
+    announce(next ? 'Expanded all figure descriptions.' : 'Collapsed figure descriptions.');
+  });
+}
+
+/* ---------------- Theme Toggle ---------------- */
+function initTheme() {
+  const saved = localStorage.getItem('docling-studio-theme');
+  if (saved === 'light' || saved === 'dark') {
+    document.documentElement.dataset.theme = saved;
+  }
+  el.themeBtn.addEventListener('click', () => {
+    const cur = document.documentElement.dataset.theme;
+    const next = cur === 'dark' ? 'light' : cur === 'light' ? '' : 'dark';
+    if (next) {
+      document.documentElement.dataset.theme = next;
+      localStorage.setItem('docling-studio-theme', next);
+    } else {
+      delete document.documentElement.dataset.theme;
+      localStorage.removeItem('docling-studio-theme');
+    }
+    announce(`Color theme set to ${next || 'system auto'}.`);
+  });
+}
+
+/* ---------------- Corpus & Ground Truth Block Editor ---------------- */
+const BLOCK_LABELS = [
+  ['title', 'Title'],
+  ['section_header', 'Heading'],
+  ['text', 'Paragraph (Text)'],
+  ['formula', 'Formula (Display LaTeX)'],
+  ['list_item', 'List Item'],
+  ['caption', 'Caption'],
+  ['code', 'Code'],
+  ['footnote', 'Footnote'],
+  ['picture', 'Picture / Figure'],
+  ['table', 'Table'],
+];
+
+async function refreshCorpus() {
+  try {
+    const res = await fetch('/api/corpus');
+    if (!res.ok) return;
+    const data = await res.json();
+    state.corpus = data.corpus || [];
+    const total = state.corpus.length || 10;
+    const captured = state.corpus.filter((c) => c.captured).length;
+    el.corpusCount.textContent = `${captured}/${total}`;
+
+    // Populate Corpus ID selector inside Ground Truth Editor
+    const prevVal = el.gtDocSelect.value;
+    el.gtDocSelect.replaceChildren();
+    for (const item of state.corpus) {
+      const opt = document.createElement('option');
+      opt.value = item.id;
+      const mark = item.captured ? '✓ ' : '';
+      const splitTag = item.split === 'holdout' ? 'Holdout' : 'Train';
+      opt.textContent = `${mark}${item.id} (${splitTag}) — ${item.title}`;
+      el.gtDocSelect.appendChild(opt);
+    }
+    const customOpt = document.createElement('option');
+    customOpt.value = '__custom__';
+    customOpt.textContent = 'Custom document ID…';
+    el.gtDocSelect.appendChild(customOpt);
+    if (prevVal && Array.from(el.gtDocSelect.options).some((o) => o.value === prevVal)) {
+      el.gtDocSelect.value = prevVal;
+    }
+    syncCorpusSelectionUI();
+
+    // Populate Corpus modal dialog
+    el.corpusList.replaceChildren();
+    for (const item of state.corpus) {
+      const row = document.createElement('div');
+      row.className = 'history-item';
+
+      const info = document.createElement('div');
+      info.className = 'history-item-info';
+      const title = document.createElement('div');
+      title.className = 'history-item-title';
+      title.textContent = `${item.id.toUpperCase()} · ${item.title}`;
+      const meta = document.createElement('div');
+      meta.className = 'history-item-meta';
+      const splitStr = item.split === 'holdout' ? 'Holdout Test' : 'Train';
+      const statusStr = item.captured
+        ? `Captured (${Math.round((item.saved_summary?.metrics?.markdown_similarity || 0) * 100)}% raw match)`
+        : 'Not captured yet';
+      meta.textContent = `${item.topic} · ${splitStr} · ${item.pages}p · ${item.graphs} graph(s) · ${statusStr}`;
+      info.append(title, meta);
+
+      const actions = document.createElement('div');
+      actions.className = 'history-item-actions';
+
+      const sheetLink = document.createElement('a');
+      sheetLink.href = item.url;
+      sheetLink.target = '_blank';
+      sheetLink.rel = 'noopener';
+      sheetLink.className = 'btn btn-secondary btn-sm';
+      sheetLink.textContent = 'Open sheet ↗';
+      actions.appendChild(sheetLink);
+
+      if (item.captured) {
+        const editGtBtn = document.createElement('button');
+        editGtBtn.type = 'button';
+        editGtBtn.className = 'btn btn-primary btn-sm';
+        editGtBtn.textContent = 'Edit GT';
+        editGtBtn.addEventListener('click', async () => {
+          await openSavedGroundTruth(item.id);
+        });
+        actions.appendChild(editGtBtn);
+
+        const dlJson = document.createElement('a');
+        dlJson.href = `/api/dataset/${encodeURIComponent(item.id)}/download/corrected/json`;
+        dlJson.className = 'btn btn-ghost btn-sm';
+        dlJson.textContent = 'JSON';
+        dlJson.download = '';
+        actions.appendChild(dlJson);
+
+        const dlHtml = document.createElement('a');
+        dlHtml.href = `/api/dataset/${encodeURIComponent(item.id)}/download/corrected/html`;
+        dlHtml.className = 'btn btn-ghost btn-sm';
+        dlHtml.textContent = 'HTML';
+        dlHtml.download = '';
+        actions.appendChild(dlHtml);
+      }
+
+      row.append(info, actions);
+      el.corpusList.appendChild(row);
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
+function syncCorpusSelectionUI() {
+  const val = el.gtDocSelect.value;
+  el.gtCustomIdWrap.hidden = val !== '__custom__';
+  const found = state.corpus.find((c) => c.id === val);
+  if (found) {
+    el.gtSplitSelect.value = found.split;
+  }
+}
+
+async function openSavedGroundTruth(docId) {
+  clearError();
+  try {
+    const sampleRes = await fetch(`/api/dataset/${encodeURIComponent(docId)}`);
+    if (!sampleRes.ok) throw new Error(`HTTP ${sampleRes.status}`);
+    const sample = await sampleRes.json();
+    const jobId = sample.meta?.job_id;
+    if (!jobId) throw new Error('Saved sample has no linked conversion job.');
+
+    const jobRes = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
+    if (!jobRes.ok) throw new Error(`Linked job ${jobId} not found.`);
+    const fullJob = await jobRes.json();
+
+    loadJobIntoView(fullJob);
+    await loadJobBlocksForEditor(fullJob);
+
+    if (sample.blocks?.length) {
+      state.editedBlocks = structuredClone(sample.blocks);
+      renderEditorBlocks();
+    }
+    if (Array.from(el.gtDocSelect.options).some((o) => o.value === docId)) {
+      el.gtDocSelect.value = docId;
+      syncCorpusSelectionUI();
+    }
+    if (sample.meta?.split) el.gtSplitSelect.value = sample.meta.split;
+    if (sample.meta?.notes) el.gtNotes.value = sample.meta.notes;
+
+    el.corpusDialog.close();
+    document.getElementById('tab-editor')?.click();
+    announce(`Loaded saved ground truth for ${docId}.`);
+  } catch (err) {
+    showError(`Could not open saved ground truth: ${err.message}`);
+  }
+}
+
+async function loadJobBlocksForEditor(job) {
+  el.gtSaveStatus.hidden = true;
+  if (!job) {
+    el.editorEmpty.hidden = false;
+    el.editorWorkspace.hidden = true;
+    return;
+  }
+
+  // Auto-select matching corpus doc if filename mentions doc01..doc10
+  const m = String(job.filename || '').match(/(doc(?:0[1-9]|10))/i);
+  if (m) {
+    const matched = m[1].toLowerCase();
+    if (Array.from(el.gtDocSelect.options).some((o) => o.value === matched)) {
+      el.gtDocSelect.value = matched;
+      syncCorpusSelectionUI();
+    }
+  }
+
+  try {
+    const res = await fetch(`/api/jobs/${encodeURIComponent(job.job_id)}/blocks`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    state.rawBlocks = data.blocks || [];
+    state.editedBlocks = structuredClone(state.rawBlocks);
+    el.editorEmpty.hidden = true;
+    el.editorWorkspace.hidden = false;
+    renderEditorBlocks();
+  } catch (err) {
+    showError(`Could not load editable blocks: ${err.message}`);
+  }
+}
+
+function smartMergeBlocks(prev, cur) {
+  const prevRefs = prev.merged_refs?.length ? prev.merged_refs : (prev.self_ref ? [prev.self_ref] : []);
+  const curRefs = cur.merged_refs?.length ? cur.merged_refs : (cur.self_ref ? [cur.self_ref] : []);
+  const mergedRefs = [...prevRefs, ...curRefs];
+
+  let prevText = (prev.text || '').trim();
+  let curText = (cur.text || '').trim();
+  let mergedLabel = prev.label;
+
+  if (prev.label === 'formula' && cur.label !== 'formula') {
+    prevText = prevText ? `$${prevText}$` : '';
+    mergedLabel = cur.label === 'list_item' ? 'list_item' : 'text';
+  } else if (prev.label !== 'formula' && cur.label === 'formula') {
+    curText = curText ? `$${curText}$` : '';
+  }
+
+  return {
+    ...prev,
+    label: mergedLabel,
+    merged_refs: mergedRefs,
+    text: [prevText, curText].filter(Boolean).join(' '),
+  };
+}
+
+function highlightBboxByRef(ref, pageNo) {
+  if (!state.job) return;
+  if (pageNo && state.job.pages.length) {
+    const idx = state.job.pages.findIndex((p) => p.page_no === pageNo);
+    if (idx >= 0 && idx !== state.currentPageIndex) {
+      state.currentPageIndex = idx;
+      renderCurrentPage();
+    }
+  }
+  if (!ref) return;
+  const rects = Array.from(el.bboxOverlay.querySelectorAll('.bbox-rect'));
+  const els = (state.job.elements || []).filter((e) => e.page_no === activePageNumber());
+  const matchIdx = els.findIndex((e) => e.self_ref === ref);
+  if (matchIdx >= 0 && rects[matchIdx]) {
+    for (const r of rects) r.classList.remove('is-active');
+    rects[matchIdx].classList.add('is-active');
+  }
+}
+
+function updateMathPreview(previewEl, label, text) {
+  const trimmed = (text || '').trim();
+  const hasMath = label === 'formula' || trimmed.includes('$') || trimmed.includes('\\(') || trimmed.includes('\\[');
+  if (!trimmed || !hasMath) {
+    previewEl.hidden = true;
+    return;
+  }
+  previewEl.hidden = false;
+  previewEl.textContent = label === 'formula' ? `\\[${trimmed}\\]` : trimmed;
+  if (window.MathJax?.typesetPromise) {
+    window.MathJax.typesetClear?.([previewEl]);
+    window.MathJax.typesetPromise([previewEl]).catch(() => {});
+  }
+}
+
+function renderEditorBlocks() {
+  const list = el.gtBlocksList;
+  list.replaceChildren();
+  const filterPage = state.scope === 'page' ? activePageNumber() : null;
+  const flaggedByRef = new Map(
+    (state.job?.flagged_crops || []).map((f) => [f.self_ref, f]),
+  );
+  const hasCropVlm = (state.info?.vision_models || []).length > 0;
+
+  state.editedBlocks.forEach((block, idx) => {
+    if (filterPage !== null && block.page_no !== filterPage) return;
+
+    const card = document.createElement('article');
+    card.className = 'gt-card';
+    if (block.self_ref) {
+      card.dataset.ref = block.self_ref;
+    }
+    const flagInfo = block.self_ref ? flaggedByRef.get(block.self_ref) : null;
+    if (flagInfo) {
+      card.classList.add('is-flagged');
+    }
+
+    const head = document.createElement('div');
+    head.className = 'gt-card-head';
+
+    const meta = document.createElement('div');
+    meta.className = 'gt-card-meta';
+
+    const num = document.createElement('span');
+    num.className = 'gt-card-num mono';
+    num.textContent = `#${idx + 1} · p.${block.page_no}`;
+
+    const labelSelect = document.createElement('select');
+    labelSelect.className = 'select-sm';
+    labelSelect.setAttribute('aria-label', `Block ${idx + 1} type`);
+    for (const [val, lbl] of BLOCK_LABELS) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = lbl;
+      labelSelect.appendChild(opt);
+    }
+    labelSelect.value = block.label;
+    labelSelect.disabled = block.label === 'table';
+    labelSelect.addEventListener('change', () => {
+      state.editedBlocks[idx].label = labelSelect.value;
+      updateMathPreview(previewEl, labelSelect.value, state.editedBlocks[idx].text);
+    });
+    meta.append(num, labelSelect);
+    if (flagInfo) {
+      const flagPill = document.createElement('span');
+      flagPill.className = 'gt-flag-pill';
+      flagPill.textContent = `! ${flagInfo.reasons?.[0] || 'Check OCR'}`;
+      meta.appendChild(flagPill);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'gt-card-actions';
+
+    const blockRefs = block.merged_refs?.length ? block.merged_refs : (block.self_ref ? [block.self_ref] : []);
+    if (hasCropVlm && blockRefs.length > 0 && block.label !== 'table' && block.label !== 'picture') {
+      const rereadBtn = document.createElement('button');
+      rereadBtn.type = 'button';
+      rereadBtn.className = 'btn btn-secondary btn-sm';
+      rereadBtn.textContent = 'Re-read crop';
+      rereadBtn.setAttribute('aria-label', `Re-read crop for block ${idx + 1}`);
+      rereadBtn.addEventListener('click', async () => {
+        if (!state.job) return;
+        clearError();
+        rereadBtn.disabled = true;
+        rereadBtn.textContent = 'Reading…';
+        highlightBboxByRef(block.self_ref || blockRefs[0], block.page_no);
+        const chosenModel = el.optCropVlm?.value && el.optCropVlm.value !== '__context__' ? el.optCropVlm.value : 'auto';
+        try {
+          const res = await fetch(`/api/jobs/${encodeURIComponent(state.job.job_id)}/reread-crop`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              refs: blockRefs,
+              label: state.editedBlocks[idx].label,
+              model: chosenModel,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+          state.editedBlocks[idx].text = data.text;
+          state.editedBlocks[idx]._cropPreview = data.crop_data_uri || null;
+          renderEditorBlocks();
+          announce(`Re-read block ${idx + 1} with ${data.model_used}.`);
+        } catch (err) {
+          showError(`Crop re-read failed: ${err.message}`);
+          rereadBtn.disabled = false;
+          rereadBtn.textContent = 'Re-read crop';
+        }
+      });
+      actions.appendChild(rereadBtn);
+    }
+
+    if (idx > 0 && block.label !== 'table' && block.label !== 'picture' && state.editedBlocks[idx - 1].label !== 'table' && state.editedBlocks[idx - 1].label !== 'picture') {
+      const mergeBtn = document.createElement('button');
+      mergeBtn.type = 'button';
+      mergeBtn.className = 'btn btn-secondary btn-sm';
+      mergeBtn.textContent = 'Merge ↑';
+      mergeBtn.title = 'Merge into previous block (wraps formula in $...$)';
+      mergeBtn.addEventListener('click', () => {
+        state.editedBlocks[idx - 1] = smartMergeBlocks(state.editedBlocks[idx - 1], state.editedBlocks[idx]);
+        state.editedBlocks.splice(idx, 1);
+        renderEditorBlocks();
+      });
+      actions.appendChild(mergeBtn);
+    }
+
+    if (idx > 0) {
+      const upBtn = document.createElement('button');
+      upBtn.type = 'button';
+      upBtn.className = 'btn btn-ghost btn-sm';
+      upBtn.textContent = '↑';
+      upBtn.setAttribute('aria-label', `Move block ${idx + 1} up`);
+      upBtn.addEventListener('click', () => {
+        [state.editedBlocks[idx - 1], state.editedBlocks[idx]] = [state.editedBlocks[idx], state.editedBlocks[idx - 1]];
+        renderEditorBlocks();
+      });
+      actions.appendChild(upBtn);
+    }
+
+    if (idx < state.editedBlocks.length - 1) {
+      const dnBtn = document.createElement('button');
+      dnBtn.type = 'button';
+      dnBtn.className = 'btn btn-ghost btn-sm';
+      dnBtn.textContent = '↓';
+      dnBtn.setAttribute('aria-label', `Move block ${idx + 1} down`);
+      dnBtn.addEventListener('click', () => {
+        [state.editedBlocks[idx + 1], state.editedBlocks[idx]] = [state.editedBlocks[idx], state.editedBlocks[idx + 1]];
+        renderEditorBlocks();
+      });
+      actions.appendChild(dnBtn);
+    }
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn btn-ghost btn-sm';
+    delBtn.textContent = 'Delete';
+    delBtn.setAttribute('aria-label', `Delete block ${idx + 1}`);
+    delBtn.addEventListener('click', () => {
+      state.editedBlocks.splice(idx, 1);
+      renderEditorBlocks();
+    });
+    actions.appendChild(delBtn);
+
+    head.append(meta, actions);
+    card.appendChild(head);
+
+    const previewEl = document.createElement('div');
+    previewEl.className = 'gt-math-preview';
+    previewEl.hidden = true;
+
+    if (block.label === 'table') {
+      if (Array.isArray(block.table_cells) && block.table_cells.length > 0) {
+        const wrap = document.createElement('div');
+        wrap.className = 'gt-table-wrap';
+        const tbl = document.createElement('table');
+        tbl.className = 'gt-table-editor';
+        const tbody = document.createElement('tbody');
+
+        // Group cells by start_row_offset_idx
+        const rowsMap = new Map();
+        for (const cell of block.table_cells) {
+          const r = cell.start_row_offset_idx ?? 0;
+          if (!rowsMap.has(r)) rowsMap.set(r, []);
+          rowsMap.get(r).push(cell);
+        }
+        const sortedRows = Array.from(rowsMap.keys()).sort((a, b) => a - b);
+        for (const rIdx of sortedRows) {
+          const tr = document.createElement('tr');
+          const rowCells = rowsMap.get(rIdx).sort((a, b) => (a.start_col_offset_idx ?? 0) - (b.start_col_offset_idx ?? 0));
+          for (const cell of rowCells) {
+            const cellEl = document.createElement(cell.column_header || cell.row_header ? 'th' : 'td');
+            if ((cell.row_span || 1) > 1) cellEl.rowSpan = cell.row_span;
+            if ((cell.col_span || 1) > 1) cellEl.colSpan = cell.col_span;
+
+            const ta = document.createElement('textarea');
+            ta.className = 'gt-cell-input';
+            ta.rows = Math.min(4, Math.max(1, Math.ceil((cell.text || '').length / 26)));
+            ta.value = cell.text || '';
+            ta.setAttribute('aria-label', `Table row ${rIdx + 1} col ${(cell.start_col_offset_idx ?? 0) + 1}`);
+            ta.addEventListener('input', () => {
+              cell.text = ta.value;
+            });
+            ta.addEventListener('focus', () => highlightBboxByRef(block.self_ref, block.page_no));
+            cellEl.appendChild(ta);
+            tr.appendChild(cellEl);
+          }
+          tbody.appendChild(tr);
+        }
+        tbl.appendChild(tbody);
+        wrap.appendChild(tbl);
+        card.appendChild(wrap);
+      } else {
+        const p = document.createElement('p');
+        p.className = 'muted';
+        p.textContent = block.text || 'Table structure preserved automatically.';
+        card.appendChild(p);
+      }
+    } else if (block.label === 'picture') {
+      const figWrap = document.createElement('div');
+      figWrap.className = 'gt-figure-editor';
+
+      const jobFig = (state.job?.figures || []).find(
+        (f) => (block.self_ref && f.self_ref === block.self_ref) || (block.figure_index && f.index === block.figure_index),
+      );
+      if (jobFig?.url || block.classification || jobFig?.classification) {
+        const previewRow = document.createElement('div');
+        previewRow.className = 'gt-figure-preview-row';
+        if (jobFig?.url) {
+          const thumb = document.createElement('img');
+          thumb.className = 'gt-figure-thumb';
+          thumb.src = jobFig.url;
+          thumb.alt = block.alt_text || jobFig.alt || `Figure preview on page ${block.page_no}`;
+          previewRow.appendChild(thumb);
+        }
+        const infoCol = document.createElement('div');
+        const clsText = jobFig?.classification || block.classification;
+        if (clsText) {
+          const clsBadge = document.createElement('span');
+          clsBadge.className = 'pill';
+          clsBadge.textContent = clsText;
+          infoCol.appendChild(clsBadge);
+        }
+        previewRow.appendChild(infoCol);
+        figWrap.appendChild(previewRow);
+      }
+
+      const makeSubfield = (idSuffix, labelText, initialVal, rows, placeholder, onInput) => {
+        const field = document.createElement('div');
+        field.className = 'gt-subfield';
+        const lbl = document.createElement('label');
+        const inputId = `gt-fig-${idx}-${idSuffix}`;
+        lbl.htmlFor = inputId;
+        lbl.textContent = labelText;
+        const ta = document.createElement('textarea');
+        ta.id = inputId;
+        ta.className = 'gt-textarea';
+        ta.rows = rows;
+        ta.value = initialVal || '';
+        ta.placeholder = placeholder;
+        ta.addEventListener('input', () => onInput(ta.value));
+        ta.addEventListener('focus', () => highlightBboxByRef(block.self_ref, block.page_no));
+        field.append(lbl, ta);
+        return field;
+      };
+
+      figWrap.append(
+        makeSubfield(
+          'caption',
+          'Visible Figure Caption (<figcaption>)',
+          block.text,
+          2,
+          'e.g. Figure 1: Shaded area under y = x√(1+x²) on [0, √3].',
+          (v) => { state.editedBlocks[idx].text = v; },
+        ),
+        makeSubfield(
+          'alt',
+          'Short Alt Text (plain text for img[alt] — avoid $ or LaTeX commands)',
+          block.alt_text,
+          2,
+          'Concise plain-text summary announced by screen readers…',
+          (v) => { state.editedBlocks[idx].alt_text = v; },
+        ),
+        makeSubfield(
+          'desc',
+          'Long Visual Description (expandable <details>, \\(...\\) math supported)',
+          block.long_description,
+          3,
+          'Detailed description of axes, curves, arrows, shaded regions, or chart trends…',
+          (v) => {
+            state.editedBlocks[idx].long_description = v;
+            updateMathPreview(previewEl, 'text', v);
+          },
+        ),
+      );
+      figWrap.appendChild(previewEl);
+      updateMathPreview(previewEl, 'text', block.long_description || '');
+      card.appendChild(figWrap);
+    } else {
+      if (block._cropPreview) {
+        const cropImg = document.createElement('img');
+        cropImg.className = 'gt-crop-strip';
+        cropImg.src = block._cropPreview;
+        cropImg.alt = `Cropped handwriting region for block ${idx + 1}`;
+        card.appendChild(cropImg);
+      }
+      const ta = document.createElement('textarea');
+      ta.className = 'gt-textarea';
+      ta.value = block.text || '';
+      ta.rows = Math.min(8, Math.max(2, Math.ceil((block.text || '').length / 64)));
+      ta.setAttribute('aria-label', `Block ${idx + 1} content`);
+      let debounce = null;
+      ta.addEventListener('input', () => {
+        state.editedBlocks[idx].text = ta.value;
+        clearTimeout(debounce);
+        debounce = setTimeout(() => updateMathPreview(previewEl, state.editedBlocks[idx].label, ta.value), 220);
+      });
+      ta.addEventListener('focus', () => highlightBboxByRef(block.self_ref, block.page_no));
+      card.append(ta, previewEl);
+      updateMathPreview(previewEl, block.label, block.text);
+    }
+
+    list.appendChild(card);
+  });
+}
+
+async function saveGroundTruth() {
+  if (!state.job) return;
+  clearError();
+  const docId = el.gtDocSelect.value === '__custom__' ? el.gtCustomId.value.trim() : el.gtDocSelect.value;
+  if (!docId) {
+    showError('Please choose a Corpus ID or enter a Custom ID before saving ground truth.');
+    return;
+  }
+
+  el.gtSaveBtn.disabled = true;
+  el.gtSaveBtn.textContent = 'Saving…';
+  try {
+    const res = await fetch('/api/dataset/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        job_id: state.job.job_id,
+        doc_id: docId,
+        split: el.gtSplitSelect.value,
+        notes: el.gtNotes.value.trim(),
+        blocks: state.editedBlocks.map((b) => ({
+          self_ref: b.self_ref || null,
+          merged_refs: b.merged_refs || [],
+          page_no: b.page_no || 1,
+          label: b.label || 'text',
+          text: b.text || '',
+          level: b.level || 1,
+          enumerated: Boolean(b.enumerated),
+          alt_text: b.alt_text || '',
+          long_description: b.long_description || '',
+          classification: b.classification || '',
+          figure_index: b.figure_index ?? null,
+          table_num_rows: b.table_num_rows || 0,
+          table_num_cols: b.table_num_cols || 0,
+          table_cells: Array.isArray(b.table_cells) ? b.table_cells : null,
+        })),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+
+    const m = data.meta.metrics;
+    const simPct = Math.round((m.markdown_similarity || 0) * 100);
+    if (data.wcag_audit && state.job) {
+      state.job.wcag_audit = data.wcag_audit;
+      renderWcagAudit();
+    }
+    el.gtSaveStatus.replaceChildren();
+    const msg = document.createElement('div');
+    const wcagNote = m.wcag_score !== undefined ? ` · WCAG 2.2 AA: ${m.wcag_score}%` : '';
+    msg.textContent = `Saved ground truth for "${data.meta.doc_id}" (${data.meta.split}) · Raw vs. Edited match: ${simPct}%${wcagNote} · ${m.blocks_changed} edited, ${m.blocks_merged} merged, ${m.blocks_deleted} deleted, ${m.blocks_added} added.`;
+    const links = document.createElement('div');
+    links.className = 'gt-save-links';
+    const dbase = `/api/dataset/${encodeURIComponent(data.meta.doc_id)}/download`;
+    for (const [label, url] of [
+      ['Corrected HTML', `${dbase}/corrected/html`],
+      ['Corrected EPUB 3', `${dbase}/corrected/epub`],
+      ['Corrected LMS HTML', `${dbase}/corrected/lms_html`],
+      ['Corrected JSON', `${dbase}/corrected/json`],
+      ['Corrected DocLang', `${dbase}/corrected/doclang`],
+      ['Raw HTML', `${dbase}/raw/html`],
+    ]) {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = '';
+      a.textContent = label;
+      links.appendChild(a);
+    }
+    el.gtSaveStatus.append(msg, links);
+    el.gtSaveStatus.hidden = false;
+
+    refreshCorpus();
+    announce(`Saved ground truth for ${data.meta.doc_id}.`);
+  } catch (err) {
+    showError(`Save ground truth failed: ${err.message}`);
+  } finally {
+    el.gtSaveBtn.disabled = false;
+    el.gtSaveBtn.textContent = 'Save Ground Truth';
+  }
+}
+
+/* ---------------- Event Wiring ---------------- */
+function wireEvents() {
+  el.pipelineSelect.addEventListener('change', () => {
+    updatePipelineOptionsVisibility();
+    if (state.stagedFile) {
+      el.stagedMeta.textContent = `${formatBytes(state.stagedFile.size)} · Ready to convert with ${el.pipelineSelect.selectedOptions[0]?.textContent}`;
+    }
+  });
+  el.optFigureMode?.addEventListener('change', updatePipelineOptionsVisibility);
+  el.wcagRefineCropsBtn?.addEventListener('click', runHybridCropRefine);
+  el.wcagEnrichFiguresBtn?.addEventListener('click', () => runFigureEnrichment());
+  el.enrichAllFiguresBtn?.addEventListener('click', () => runFigureEnrichment());
+  el.wcagAutofixBtn?.addEventListener('click', runWcagAutofix);
+
+  el.openOptionsBtn.addEventListener('click', () => el.optionsDialog.showModal());
+  el.openCorpusBtn.addEventListener('click', () => {
+    refreshCorpus();
+    el.corpusDialog.showModal();
+  });
+  el.exportBtn.addEventListener('click', () => el.exportDialog.showModal());
+  el.openHistoryBtn.addEventListener('click', () => {
+    refreshHistory();
+    el.historyDialog.showModal();
+  });
+
+  el.gtDocSelect.addEventListener('change', syncCorpusSelectionUI);
+  el.gtAddBlockBtn.addEventListener('click', () => {
+    state.editedBlocks.push({
+      self_ref: null,
+      merged_refs: [],
+      page_no: activePageNumber(),
+      label: 'text',
+      text: '',
+      level: 1,
+      enumerated: false,
+      editable: true,
+    });
+    renderEditorBlocks();
+  });
+  el.gtResetBtn.addEventListener('click', () => {
+    state.editedBlocks = structuredClone(state.rawBlocks);
+    el.gtSaveStatus.hidden = true;
+    renderEditorBlocks();
+    announce('Reset editor blocks to untouched Docling output.');
+  });
+  el.gtSaveBtn.addEventListener('click', saveGroundTruth);
+
+  el.dismissErrorBtn.addEventListener('click', clearError);
+
+  el.openFileBtn?.addEventListener('click', () => el.fileInput.click());
+  el.emptyOpenBtn.addEventListener('click', () => el.fileInput.click());
+  el.stagedChangeBtn.addEventListener('click', () => el.fileInput.click());
+  el.fileInput.addEventListener('change', () => {
+    if (el.fileInput.files?.[0]) {
+      stageFile(el.fileInput.files[0]);
+      el.fileInput.value = '';
+    }
+  });
+
+  // Drag-and-drop onto left dropzone (and window-wide prevent default)
+  const stopDrag = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  for (const evt of ['dragenter', 'dragover']) {
+    el.dropzone.addEventListener(evt, (e) => {
+      stopDrag(e);
+      el.dropzone.classList.add('is-dragover');
+    });
+  }
+  for (const evt of ['dragleave', 'drop']) {
+    el.dropzone.addEventListener(evt, (e) => {
+      stopDrag(e);
+      el.dropzone.classList.remove('is-dragover');
+    });
+  }
+  el.dropzone.addEventListener('drop', (e) => {
+    const file = e.dataTransfer?.files?.[0];
+    if (file) stageFile(file);
+  });
+
+  el.convertBtn.addEventListener('click', () => runConversion({ reconvertExisting: !state.stagedFile }));
+  el.stagedConvertBtn.addEventListener('click', () => runConversion({ reconvertExisting: false }));
+  el.reconvertBtn.addEventListener('click', () => runConversion({ reconvertExisting: true }));
+
+  el.prevPageBtn.addEventListener('click', () => {
+    state.currentPageIndex -= 1;
+    renderCurrentPage();
+    if (state.scope === 'page') {
+      renderOutputs();
+      renderEditorBlocks();
+    }
+  });
+  el.nextPageBtn.addEventListener('click', () => {
+    state.currentPageIndex += 1;
+    renderCurrentPage();
+    if (state.scope === 'page') {
+      renderOutputs();
+      renderEditorBlocks();
+    }
+  });
+
+  el.overlayToggle.addEventListener('change', () => {
+    const page = state.job?.pages?.[state.currentPageIndex];
+    if (page) renderBoundingBoxes(page);
+  });
+
+  el.zoomSelect.addEventListener('change', applyZoom);
+
+  el.scopePageBtn.addEventListener('click', () => {
+    state.scope = 'page';
+    el.scopePageBtn.setAttribute('aria-pressed', 'true');
+    el.scopeAllBtn.setAttribute('aria-pressed', 'false');
+    renderOutputs();
+    renderEditorBlocks();
+  });
+  el.scopeAllBtn.addEventListener('click', () => {
+    state.scope = 'all';
+    el.scopeAllBtn.setAttribute('aria-pressed', 'true');
+    el.scopePageBtn.setAttribute('aria-pressed', 'false');
+    renderOutputs();
+    renderEditorBlocks();
+  });
+
+  el.copyActiveBtn.addEventListener('click', copyActiveTabContent);
+  el.copyLmsBtn?.addEventListener('click', () => copyLmsHtml(el.copyLmsBtn));
+  el.dialogCopyLmsBtn?.addEventListener('click', () => copyLmsHtml(el.dialogCopyLmsBtn));
+
+  el.unloadBtn.addEventListener('click', async () => {
+    try {
+      const res = await fetch('/api/unload', { method: 'POST' });
+      const data = await res.json();
+      announce(data.unloaded ? 'Released cached Docling model from RAM.' : 'No model was currently loaded in RAM.');
+      el.unloadBtn.textContent = data.unloaded ? 'RAM Freed' : 'Already Free';
+      setTimeout(() => {
+        el.unloadBtn.textContent = 'Free RAM';
+      }, 1600);
+    } catch (err) {
+      showError(`Unload failed: ${err.message}`);
+    }
+  });
+}
+
+/* ---------------- Bootstrap ---------------- */
+initTabs();
+initDialogs();
+initTheme();
+initReaderPrefs();
+wireEvents();
+loadRuntimeInfo();
+refreshCorpus();
+refreshHistory();
