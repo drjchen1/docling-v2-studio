@@ -883,6 +883,12 @@ class DoclingStudioService:
 
         exports_dir = job_dir / "exports"
         exports_dir.mkdir(exist_ok=True)
+        raw_snapshot = job_dir / "raw_docling.json"
+        if not raw_snapshot.is_file():
+            raw_snapshot.write_text(
+                json.dumps(doc_dict, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
         (exports_dir / f"{safe_stem}.html").write_text(standalone_html, encoding="utf-8")
         (exports_dir / f"{safe_stem}.lms.html").write_text(lms_html, encoding="utf-8")
         (exports_dir / f"{safe_stem}.epub").write_bytes(epub_bytes)
@@ -958,6 +964,7 @@ class DoclingStudioService:
             figures_dir=job_dir / "figures",
             overwrite=True,
         )
+        self._clear_editor_session_files(job_dir)
         updated = self._write_job_outputs_and_payload(
             job_id=job_id,
             job_dir=job_dir,
@@ -985,6 +992,7 @@ class DoclingStudioService:
             return None
         doc = DoclingDocument.model_validate(job["outputs"]["json"])
         remediation = auto_remediate_wcag(doc, figures_dir=job_dir / "figures")
+        self._clear_editor_session_files(job_dir)
         updated = self._write_job_outputs_and_payload(
             job_id=job_id,
             job_dir=job_dir,
@@ -1030,6 +1038,7 @@ class DoclingStudioService:
         )
         if summary["refined_count"] > 0:
             auto_remediate_wcag(doc, figures_dir=job_dir / "figures")
+        self._clear_editor_session_files(job_dir)
         updated = self._write_job_outputs_and_payload(
             job_id=job_id,
             job_dir=job_dir,
@@ -1065,8 +1074,13 @@ class DoclingStudioService:
         job_dir = self._safe_job_dir(job_id)
         if job is None or job_dir is None:
             return None
-        doc = DoclingDocument.model_validate(job["outputs"]["json"])
+        base_dict = self._load_block_base_dict(job_dir, job)
+        doc = DoclingDocument.model_validate(base_dict)
         cropped = crop_refs_from_page(doc, refs, job_dir / "pages")
+        if cropped is None:
+            # Fallback to current job doc if block was added/rebuilt
+            doc = DoclingDocument.model_validate(job["outputs"]["json"])
+            cropped = crop_refs_from_page(doc, refs, job_dir / "pages")
         if cropped is None:
             raise ValueError("No bounding box coordinates available on the page for this block.")
         crop_img, page_no, norm_bbox = cropped
@@ -1093,6 +1107,111 @@ class DoclingStudioService:
             "bbox": norm_bbox,
             "crop_data_uri": crop_uri,
         }
+
+    def _clear_editor_session_files(self, job_dir: Path) -> None:
+        for fname in ("edited_blocks.json", "block_base_docling.json"):
+            f = job_dir / fname
+            if f.is_file():
+                f.unlink()
+
+    def _load_block_base_dict(self, job_dir: Path, job: dict[str, Any]) -> dict[str, Any]:
+        for fname in ("block_base_docling.json", "raw_docling.json"):
+            candidate = job_dir / fname
+            if candidate.is_file():
+                try:
+                    return json.loads(candidate.read_text(encoding="utf-8"))
+                except Exception:
+                    pass
+        return job["outputs"]["json"]
+
+    def get_editor_blocks_payload(self, job_id: str) -> dict[str, Any] | None:
+        """Return raw baseline blocks plus any live-synced edited blocks for the Ground Truth Editor."""
+        from backend.dataset import extract_editable_blocks
+
+        job = self.get_job(job_id)
+        job_dir = self._safe_job_dir(job_id)
+        if job is None or job_dir is None:
+            return None
+
+        raw_snap = job_dir / "raw_docling.json"
+        if not raw_snap.is_file():
+            raw_snap.write_text(
+                json.dumps(job["outputs"]["json"], indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+
+        edited_file = job_dir / "edited_blocks.json"
+        base_file = job_dir / "block_base_docling.json"
+        if edited_file.is_file() and base_file.is_file():
+            try:
+                base_dict = json.loads(base_file.read_text(encoding="utf-8"))
+                raw_blocks = extract_editable_blocks(base_dict)
+                edited_blocks = json.loads(edited_file.read_text(encoding="utf-8"))
+                return {"job_id": job_id, "blocks": edited_blocks, "raw_blocks": raw_blocks}
+            except Exception:
+                pass
+
+        current_dict = job["outputs"]["json"]
+        base_file.write_text(
+            json.dumps(current_dict, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        blocks = extract_editable_blocks(current_dict)
+        return {"job_id": job_id, "blocks": blocks, "raw_blocks": blocks}
+
+    def apply_job_blocks(
+        self,
+        job_id: str,
+        blocks: list[Any],
+        *,
+        reset_to_raw: bool = False,
+    ) -> dict[str, Any] | None:
+        """Apply Ground Truth Editor block changes directly to the active job's views and exports."""
+        from backend.dataset import apply_block_edits
+
+        job = self.get_job(job_id)
+        job_dir = self._safe_job_dir(job_id)
+        if job is None or job_dir is None:
+            return None
+
+        raw_snap = job_dir / "raw_docling.json"
+        if not raw_snap.is_file():
+            raw_snap.write_text(
+                json.dumps(job["outputs"]["json"], indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+
+        if reset_to_raw:
+            raw_dict = json.loads(raw_snap.read_text(encoding="utf-8"))
+            doc = DoclingDocument.model_validate(raw_dict)
+            self._clear_editor_session_files(job_dir)
+            edit_stats: dict[str, Any] = {"reset": True}
+        else:
+            base_dict = self._load_block_base_dict(job_dir, job)
+            doc, edit_stats = apply_block_edits(base_dict, blocks)
+            (job_dir / "edited_blocks.json").write_text(
+                json.dumps([b.model_dump() for b in blocks], indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+
+        updated = self._write_job_outputs_and_payload(
+            job_id=job_id,
+            job_dir=job_dir,
+            doc=doc,
+            original_filename=job["filename"],
+            safe_stem=job["safe_stem"],
+            created_at=job["created_at"],
+            elapsed=job["elapsed_seconds"],
+            status_str=job.get("status", "success"),
+            warnings_list=job.get("warnings", []),
+            pipeline_id=job["pipeline"],
+            pipeline_title=job.get("pipeline_name", job["pipeline"]),
+            resolved_engine=job.get("resolved_engine", ""),
+            config_dict=job.get("config", {}),
+            pages=job.get("pages", []),
+        )
+        updated["applied_edits"] = edit_stats
+        return updated
 
     def list_jobs(self, limit: int = 30) -> list[dict[str, Any]]:
         """List saved conversion jobs newest-first without loading giant payloads."""

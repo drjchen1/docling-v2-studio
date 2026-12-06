@@ -11,6 +11,8 @@ const state = {
   job: null,
   rawBlocks: [],
   editedBlocks: [],
+  blocksDirty: false,
+  syncPromise: null,
   currentPageIndex: 0,
   scope: 'all', // 'all' | 'page'
   activeTab: 'tab-rendered',
@@ -153,6 +155,7 @@ const el = {
   gtNotes: document.getElementById('gt-notes'),
   gtAddBlockBtn: document.getElementById('gt-add-block-btn'),
   gtResetBtn: document.getElementById('gt-reset-btn'),
+  gtSyncBtn: document.getElementById('gt-sync-btn'),
   gtSaveBtn: document.getElementById('gt-save-btn'),
   gtSaveStatus: document.getElementById('gt-save-status'),
   gtBlocksList: document.getElementById('gt-blocks-list'),
@@ -282,7 +285,8 @@ function initTabs() {
   const tabs = Array.from(el.tablist.querySelectorAll('[role="tab"]'));
   const panelFor = (tab) => document.getElementById(tab.id.replace(/^tab-/, 'panel-'));
 
-  function selectTab(targetTab, { moveFocus = false } = {}) {
+  async function selectTab(targetTab, { moveFocus = false } = {}) {
+    const leavingEditor = state.activeTab === 'tab-editor' && targetTab.id !== 'tab-editor';
     state.activeTab = targetTab.id;
     for (const tab of tabs) {
       const isSelected = tab === targetTab;
@@ -302,6 +306,9 @@ function initTabs() {
     }
     targetTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     if (moveFocus) targetTab.focus();
+    if (leavingEditor && state.blocksDirty) {
+      await syncEditedBlocksToJob({ silent: true });
+    }
   }
 
   for (const tab of tabs) {
@@ -1127,8 +1134,11 @@ async function refreshHistory() {
 
 /* ---------------- Copy Active Output ---------------- */
 async function copyActiveTabContent() {
+  if (!state.job) return;
+  if (state.blocksDirty) {
+    await syncEditedBlocksToJob({ silent: true });
+  }
   const job = state.job;
-  if (!job) return;
   let text = '';
   const pno = String(activePageNumber());
   const usePage = state.scope === 'page';
@@ -1176,10 +1186,13 @@ async function copyActiveTabContent() {
 }
 
 async function copyLmsHtml(triggerBtn) {
-  const job = state.job;
-  if (!job) return;
+  if (!state.job) return;
   clearError();
   try {
+    if (state.blocksDirty) {
+      await syncEditedBlocksToJob({ silent: true });
+    }
+    const job = state.job;
     let lmsHtml = job.outputs?.lms_html || '';
     if (!lmsHtml) {
       const res = await fetch(`/api/jobs/${encodeURIComponent(job.job_id)}/export/lms_html`);
@@ -1400,6 +1413,8 @@ async function openSavedGroundTruth(docId) {
     if (sample.blocks?.length) {
       state.editedBlocks = structuredClone(sample.blocks);
       renderEditorBlocks();
+      markBlocksDirty();
+      await syncEditedBlocksToJob({ silent: true });
     }
     if (Array.from(el.gtDocSelect.options).some((o) => o.value === docId)) {
       el.gtDocSelect.value = docId;
@@ -1438,14 +1453,101 @@ async function loadJobBlocksForEditor(job) {
     const res = await fetch(`/api/jobs/${encodeURIComponent(job.job_id)}/blocks`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    state.rawBlocks = data.blocks || [];
-    state.editedBlocks = structuredClone(state.rawBlocks);
+    state.rawBlocks = data.raw_blocks || data.blocks || [];
+    state.editedBlocks = structuredClone(data.blocks || []);
+    setBlocksDirty(false);
     el.editorEmpty.hidden = true;
     el.editorWorkspace.hidden = false;
     renderEditorBlocks();
   } catch (err) {
     showError(`Could not load editable blocks: ${err.message}`);
   }
+}
+
+function serializeEditedBlocks() {
+  return state.editedBlocks.map((b) => ({
+    self_ref: b.self_ref || null,
+    merged_refs: b.merged_refs || [],
+    page_no: b.page_no || 1,
+    label: b.label || 'text',
+    text: b.text || '',
+    level: b.level || 1,
+    enumerated: Boolean(b.enumerated),
+    alt_text: b.alt_text || '',
+    long_description: b.long_description || '',
+    classification: b.classification || '',
+    figure_index: b.figure_index ?? null,
+    table_num_rows: b.table_num_rows || 0,
+    table_num_cols: b.table_num_cols || 0,
+    table_cells: Array.isArray(b.table_cells) ? b.table_cells : null,
+  }));
+}
+
+function setBlocksDirty(isDirty) {
+  state.blocksDirty = isDirty;
+  if (!el.gtSyncBtn) return;
+  el.gtSyncBtn.disabled = !isDirty;
+  el.gtSyncBtn.textContent = isDirty ? 'Apply to Views & Exports' : 'Views in sync';
+}
+
+function markBlocksDirty() {
+  setBlocksDirty(true);
+}
+
+function updateJobOutputsInPlace(updatedJob) {
+  if (!updatedJob) return;
+  state.job = updatedJob;
+  el.exportSummary.textContent = `${updatedJob.filename} · ${updatedJob.pipeline_name} · ${updatedJob.page_count} page(s) · ${updatedJob.figures.length} figure(s)`;
+  renderCurrentPage();
+  renderWcagAudit();
+  renderOutputs();
+  renderStatsAndFigures();
+}
+
+async function syncEditedBlocksToJob({ resetToRaw = false, silent = false } = {}) {
+  if (!state.job) return;
+  if (state.syncPromise) {
+    await state.syncPromise;
+    if (!resetToRaw && !state.blocksDirty) return;
+  }
+
+  if (el.gtSyncBtn) {
+    el.gtSyncBtn.disabled = true;
+    el.gtSyncBtn.textContent = 'Syncing…';
+  }
+
+  const run = (async () => {
+    try {
+      const res = await fetch(`/api/jobs/${encodeURIComponent(state.job.job_id)}/apply-blocks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          blocks: resetToRaw ? [] : serializeEditedBlocks(),
+          reset_to_raw: resetToRaw,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+      updateJobOutputsInPlace(data);
+      setBlocksDirty(false);
+      renderEditorBlocks();
+      if (!silent) {
+        announce(
+          resetToRaw
+            ? 'Restored all views and exports to untouched raw output.'
+            : 'Applied Ground Truth edits across all views and exports.',
+        );
+      }
+    } catch (err) {
+      setBlocksDirty(true);
+      showError(`Could not sync edits to views: ${err.message}`);
+    } finally {
+      state.syncPromise = null;
+    }
+  })();
+
+  state.syncPromise = run;
+  await run;
 }
 
 function smartMergeBlocks(prev, cur) {
@@ -1551,6 +1653,7 @@ function renderEditorBlocks() {
     labelSelect.disabled = block.label === 'table';
     labelSelect.addEventListener('change', () => {
       state.editedBlocks[idx].label = labelSelect.value;
+      markBlocksDirty();
       updateMathPreview(previewEl, labelSelect.value, state.editedBlocks[idx].text);
     });
     meta.append(num, labelSelect);
@@ -1592,6 +1695,7 @@ function renderEditorBlocks() {
           if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
           state.editedBlocks[idx].text = data.text;
           state.editedBlocks[idx]._cropPreview = data.crop_data_uri || null;
+          markBlocksDirty();
           renderEditorBlocks();
           announce(`Re-read block ${idx + 1} with ${data.model_used}.`);
         } catch (err) {
@@ -1612,6 +1716,7 @@ function renderEditorBlocks() {
       mergeBtn.addEventListener('click', () => {
         state.editedBlocks[idx - 1] = smartMergeBlocks(state.editedBlocks[idx - 1], state.editedBlocks[idx]);
         state.editedBlocks.splice(idx, 1);
+        markBlocksDirty();
         renderEditorBlocks();
       });
       actions.appendChild(mergeBtn);
@@ -1625,6 +1730,7 @@ function renderEditorBlocks() {
       upBtn.setAttribute('aria-label', `Move block ${idx + 1} up`);
       upBtn.addEventListener('click', () => {
         [state.editedBlocks[idx - 1], state.editedBlocks[idx]] = [state.editedBlocks[idx], state.editedBlocks[idx - 1]];
+        markBlocksDirty();
         renderEditorBlocks();
       });
       actions.appendChild(upBtn);
@@ -1638,6 +1744,7 @@ function renderEditorBlocks() {
       dnBtn.setAttribute('aria-label', `Move block ${idx + 1} down`);
       dnBtn.addEventListener('click', () => {
         [state.editedBlocks[idx + 1], state.editedBlocks[idx]] = [state.editedBlocks[idx], state.editedBlocks[idx + 1]];
+        markBlocksDirty();
         renderEditorBlocks();
       });
       actions.appendChild(dnBtn);
@@ -1650,6 +1757,7 @@ function renderEditorBlocks() {
     delBtn.setAttribute('aria-label', `Delete block ${idx + 1}`);
     delBtn.addEventListener('click', () => {
       state.editedBlocks.splice(idx, 1);
+      markBlocksDirty();
       renderEditorBlocks();
     });
     actions.appendChild(delBtn);
@@ -1692,6 +1800,7 @@ function renderEditorBlocks() {
             ta.setAttribute('aria-label', `Table row ${rIdx + 1} col ${(cell.start_col_offset_idx ?? 0) + 1}`);
             ta.addEventListener('input', () => {
               cell.text = ta.value;
+              markBlocksDirty();
             });
             ta.addEventListener('focus', () => highlightBboxByRef(block.self_ref, block.page_no));
             cellEl.appendChild(ta);
@@ -1750,7 +1859,10 @@ function renderEditorBlocks() {
         ta.rows = rows;
         ta.value = initialVal || '';
         ta.placeholder = placeholder;
-        ta.addEventListener('input', () => onInput(ta.value));
+        ta.addEventListener('input', () => {
+          markBlocksDirty();
+          onInput(ta.value);
+        });
         ta.addEventListener('focus', () => highlightBboxByRef(block.self_ref, block.page_no));
         field.append(lbl, ta);
         return field;
@@ -1804,6 +1916,7 @@ function renderEditorBlocks() {
       let debounce = null;
       ta.addEventListener('input', () => {
         state.editedBlocks[idx].text = ta.value;
+        markBlocksDirty();
         clearTimeout(debounce);
         debounce = setTimeout(() => updateMathPreview(previewEl, state.editedBlocks[idx].label, ta.value), 220);
       });
@@ -1836,22 +1949,7 @@ async function saveGroundTruth() {
         doc_id: docId,
         split: el.gtSplitSelect.value,
         notes: el.gtNotes.value.trim(),
-        blocks: state.editedBlocks.map((b) => ({
-          self_ref: b.self_ref || null,
-          merged_refs: b.merged_refs || [],
-          page_no: b.page_no || 1,
-          label: b.label || 'text',
-          text: b.text || '',
-          level: b.level || 1,
-          enumerated: Boolean(b.enumerated),
-          alt_text: b.alt_text || '',
-          long_description: b.long_description || '',
-          classification: b.classification || '',
-          figure_index: b.figure_index ?? null,
-          table_num_rows: b.table_num_rows || 0,
-          table_num_cols: b.table_num_cols || 0,
-          table_cells: Array.isArray(b.table_cells) ? b.table_cells : null,
-        })),
+        blocks: serializeEditedBlocks(),
       }),
     });
     const data = await res.json().catch(() => ({}));
@@ -1859,7 +1957,11 @@ async function saveGroundTruth() {
 
     const m = data.meta.metrics;
     const simPct = Math.round((m.markdown_similarity || 0) * 100);
-    if (data.wcag_audit && state.job) {
+    if (data.updated_job) {
+      updateJobOutputsInPlace(data.updated_job);
+      setBlocksDirty(false);
+      renderEditorBlocks();
+    } else if (data.wcag_audit && state.job) {
       state.job.wcag_audit = data.wcag_audit;
       renderWcagAudit();
     }
@@ -1919,7 +2021,12 @@ function wireEvents() {
     refreshCorpus();
     el.corpusDialog.showModal();
   });
-  el.exportBtn.addEventListener('click', () => el.exportDialog.showModal());
+  el.exportBtn.addEventListener('click', async () => {
+    if (state.blocksDirty) {
+      await syncEditedBlocksToJob({ silent: true });
+    }
+    el.exportDialog.showModal();
+  });
   el.openHistoryBtn.addEventListener('click', () => {
     refreshHistory();
     el.historyDialog.showModal();
@@ -1937,14 +2044,16 @@ function wireEvents() {
       enumerated: false,
       editable: true,
     });
+    markBlocksDirty();
     renderEditorBlocks();
   });
-  el.gtResetBtn.addEventListener('click', () => {
+  el.gtResetBtn.addEventListener('click', async () => {
     state.editedBlocks = structuredClone(state.rawBlocks);
     el.gtSaveStatus.hidden = true;
     renderEditorBlocks();
-    announce('Reset editor blocks to untouched Docling output.');
+    await syncEditedBlocksToJob({ resetToRaw: true });
   });
+  el.gtSyncBtn?.addEventListener('click', () => syncEditedBlocksToJob());
   el.gtSaveBtn.addEventListener('click', saveGroundTruth);
 
   el.dismissErrorBtn.addEventListener('click', clearError);

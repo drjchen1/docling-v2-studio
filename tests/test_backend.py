@@ -668,6 +668,87 @@ def test_hybrid_crop_specialist_detection_cropping_and_routes() -> None:
         assert r"x\sqrt{1+x^2}" in md, md
 
 
+def test_apply_blocks_syncs_views_and_exports_while_preserving_raw_baseline() -> None:
+    """Confirm Ground Truth Editor changes propagate to all tabs & Export files without overwriting raw baseline."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        orig_service = app_module.service
+        orig_store = app_module.dataset_store
+        try:
+            app_module.service = orig_service.__class__(data_dir=tmp_path / "data")
+            app_module.dataset_store = DatasetStore(
+                dataset_dir=tmp_path / "dataset",
+                corpus_dir=orig_store.corpus_dir,
+            )
+            client = TestClient(app_module.app)
+
+            raw_html = (
+                b"<!DOCTYPE html><html><body>"
+                b"<h1>Constable Manifold</h1><p>Initial raw text with typo.</p>"
+                b"</body></html>"
+            )
+            conv = client.post(
+                "/api/convert",
+                files={"file": ("lecture.html", raw_html, "text/html")},
+                data={"pipeline": "standard"},
+            ).json()
+            job_id = conv["job_id"]
+
+            blocks_payload = client.get(f"/api/jobs/{job_id}/blocks").json()
+            blocks = blocks_payload["blocks"]
+            assert any("Constable" in b["text"] for b in blocks), blocks
+            for b in blocks:
+                b["text"] = b["text"].replace("Constable", "Unstable").replace("typo", "verified math $x^2$")
+
+            # Apply edits to live job views & exports
+            applied = client.post(
+                f"/api/jobs/{job_id}/apply-blocks",
+                json={"blocks": blocks},
+            )
+            assert applied.status_code == 200, applied.text
+            updated_job = applied.json()
+            assert "Unstable Manifold" in updated_job["outputs"]["accessible_html"]
+            assert "Unstable Manifold" in updated_job["outputs"]["markdown"]
+            assert "Unstable Manifold" in updated_job["outputs"]["latex"]
+            assert "Constable" not in updated_job["outputs"]["markdown"]
+
+            # Topbar Export endpoints reflect the edited blocks
+            exp_html = client.get(f"/api/jobs/{job_id}/export/html").text
+            exp_lms = client.get(f"/api/jobs/{job_id}/export/lms_html").text
+            exp_md = client.get(f"/api/jobs/{job_id}/export/md").text
+            assert "Unstable Manifold" in exp_html
+            assert "Unstable Manifold" in exp_lms
+            assert "Unstable Manifold" in exp_md
+
+            # Saving Ground Truth STILL compares against untouched raw baseline ("Constable")
+            save_res = client.post(
+                "/api/dataset/save",
+                json={
+                    "job_id": job_id,
+                    "doc_id": "sync_test",
+                    "split": "train",
+                    "notes": "",
+                    "blocks": blocks,
+                },
+            ).json()
+            assert save_res["meta"]["metrics"]["blocks_changed"] >= 1
+            assert save_res["meta"]["metrics"]["markdown_similarity"] < 1.0
+            raw_saved_md = client.get("/api/dataset/sync_test/download/raw/md").text
+            corr_saved_md = client.get("/api/dataset/sync_test/download/corrected/md").text
+            assert "Constable" in raw_saved_md
+            assert "Unstable" in corr_saved_md
+
+            # Reset to raw restores original views & exports
+            reset_res = client.post(
+                f"/api/jobs/{job_id}/apply-blocks",
+                json={"blocks": [], "reset_to_raw": True},
+            ).json()
+            assert "Constable Manifold" in reset_res["outputs"]["markdown"]
+        finally:
+            app_module.service = orig_service
+            app_module.dataset_store = orig_store
+
+
 if __name__ == "__main__":
     test_parse_page_range()
     print("PASS: test_parse_page_range")
@@ -679,6 +760,8 @@ if __name__ == "__main__":
     print("PASS: test_epub3_lms_and_accessible_reader_exports")
     test_hybrid_crop_specialist_detection_cropping_and_routes()
     print("PASS: test_hybrid_crop_specialist_detection_cropping_and_routes")
+    test_apply_blocks_syncs_views_and_exports_while_preserving_raw_baseline()
+    print("PASS: test_apply_blocks_syncs_views_and_exports_while_preserving_raw_baseline")
     test_wcag_api_routes_and_picture_ground_truth_persistence()
     print("PASS: test_wcag_api_routes_and_picture_ground_truth_persistence")
     test_sanitize_doclang_xml_repairs_latex_and_unclosed_tags()

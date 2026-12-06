@@ -567,23 +567,41 @@ class DatasetStore:
             for png in sorted(src_figs_dir.glob("*.png")):
                 shutil.copy2(png, figs_dir / png.name)
 
-        # 2. Save untouched raw Step 3 outputs
-        raw_doc_dict = job["outputs"]["json"]
-        raw_md = job["outputs"].get("markdown", "")
-        raw_doclang = job["outputs"].get("doclang", "")
-        raw_native_html = job["outputs"].get("native_html", "")
-        raw_latex = job["outputs"].get("latex", "")
-        raw_standalone_html = wrap_standalone_accessible_html(
-            title=f"{doc_id} (Raw Docling Output)",
-            body_html=job["outputs"].get("accessible_html", ""),
-            pipeline_label=f"Docling v2 ({job.get('pipeline_name', job.get('pipeline', ''))})",
-        )
-        # Prefer the already-embedded standalone HTML file from job exports if present
-        job_html_exports = list((job_dir / "exports").glob("*.html"))
-        for candidate in job_html_exports:
-            if not candidate.name.endswith(".native.html"):
-                raw_standalone_html = candidate.read_text(encoding="utf-8")
-                break
+        # 2. Save untouched raw Step 3 outputs (preferring immutable raw_docling.json snapshot
+        # so live view/export syncing never overwrites the true raw baseline)
+        raw_snap = job_dir / "raw_docling.json"
+        if raw_snap.is_file():
+            raw_doc_dict = json.loads(raw_snap.read_text(encoding="utf-8"))
+            raw_doc_obj = DoclingDocument.model_validate(raw_doc_dict)
+            _, raw_figs_by_ref = extract_figures(raw_doc_obj, figs_dir, job_id=req.job_id)
+            raw_standalone_body, _ = build_accessible_html_body(
+                raw_doc_obj, raw_figs_by_ref, embed_figure_data_uris=True
+            )
+            raw_standalone_html = wrap_standalone_accessible_html(
+                title=f"{doc_id} (Raw Docling Output)",
+                body_html=raw_standalone_body,
+                pipeline_label=f"Docling v2 ({job.get('pipeline_name', job.get('pipeline', ''))})",
+            )
+            raw_native_html = export_native_html(raw_doc_obj)
+            raw_doclang = export_doclang_text(raw_doc_obj)
+            raw_md = export_markdown(raw_doc_obj)
+            raw_latex = export_to_latex(raw_doc_obj, title=f"{doc_id} (Raw)")
+        else:
+            raw_doc_dict = job["outputs"]["json"]
+            raw_md = job["outputs"].get("markdown", "")
+            raw_doclang = job["outputs"].get("doclang", "")
+            raw_native_html = job["outputs"].get("native_html", "")
+            raw_latex = job["outputs"].get("latex", "")
+            raw_standalone_html = wrap_standalone_accessible_html(
+                title=f"{doc_id} (Raw Docling Output)",
+                body_html=job["outputs"].get("accessible_html", ""),
+                pipeline_label=f"Docling v2 ({job.get('pipeline_name', job.get('pipeline', ''))})",
+            )
+            job_html_exports = list((job_dir / "exports").glob("*.html"))
+            for candidate in job_html_exports:
+                if not candidate.name.endswith((".native.html", ".lms.html")):
+                    raw_standalone_html = candidate.read_text(encoding="utf-8")
+                    break
 
         (raw_dir / "docling.json").write_text(
             json.dumps(raw_doc_dict, indent=2, ensure_ascii=False), encoding="utf-8"
@@ -595,7 +613,13 @@ class DatasetStore:
         (raw_dir / "output.tex").write_text(raw_latex, encoding="utf-8")
 
         # 3. Rebuild corrected DoclingDocument from user block edits
-        corrected_doc, edit_stats = apply_block_edits(raw_doc_dict, req.blocks)
+        block_base_file = job_dir / "block_base_docling.json"
+        block_base_dict = (
+            json.loads(block_base_file.read_text(encoding="utf-8"))
+            if block_base_file.is_file()
+            else raw_doc_dict
+        )
+        corrected_doc, edit_stats = apply_block_edits(block_base_dict, req.blocks)
         _, figs_by_ref = extract_figures(corrected_doc, figs_dir, job_id=req.job_id)
 
         corr_body_html, _ = build_accessible_html_body(

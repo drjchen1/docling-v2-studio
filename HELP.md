@@ -88,7 +88,8 @@ Open the **Ground Truth Editor** tab to refine any part of the conversion:
    - Use **↑ / ↓**, **Delete**, **+ Add block**, or the block-type dropdown (`Title`, `Heading`, `Paragraph`, `Formula`, `List Item`, `Caption`, `Code`, `Footnote`) to adjust structure.
 4. **Editable Tables:** Table blocks render as an interactive row/column grid—click any cell to fix a misread number or header while highlighting the table on the scan.
 5. **Editable Figures:** Picture blocks display a thumbnail preview plus separate inputs for **Visible Figure Caption**, **Short Alt Text**, and **Long Visual Description**.
-6. **Saving:** Choose a **Corpus ID** (or `Custom document ID…`) and click **Save Ground Truth** to write verified `.html`, `.epub`, `.lms.html`, `.md`, `.tex`, `.doclang.txt`, and `.json` files under `dataset/<doc_id>/corrected/`.
+6. **Live Sync Across Views & Exports:** Switching to any other tab (**Rendered**, **Markdown**, **LaTeX**, etc.), clicking **Export** / **Copy for LMS**, or clicking **Apply to Views & Exports** automatically rebuilds all live views and downloadable files from your edits (while keeping the original untouched raw baseline intact for **Reset to raw** and Ground Truth training diffs).
+7. **Saving Ground Truth:** Choose a **Corpus ID** (or `Custom document ID…`) and click **Save Ground Truth** to persist paired `raw/` and `corrected/` files under `dataset/<doc_id>/`.
 
 ---
 

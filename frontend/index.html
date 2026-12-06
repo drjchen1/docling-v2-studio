@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Docling v2 Studio — Document Conversion Workbench</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d4ed8'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='system-ui,sans-serif' font-weight='700' font-size='28'%3ED2%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/styles.css?v=10">
+  <link rel="stylesheet" href="/static/styles.css?v=11">
   <script>
     window.MathJax = {
       tex: {
@@ -275,6 +275,7 @@
                   <div class="editor-bar-actions">
                     <button type="button" id="gt-add-block-btn" class="btn btn-secondary btn-sm">+ Add block</button>
                     <button type="button" id="gt-reset-btn" class="btn btn-ghost btn-sm">Reset to raw</button>
+                    <button type="button" id="gt-sync-btn" class="btn btn-secondary btn-sm" disabled>Views in sync</button>
                     <button type="button" id="gt-save-btn" class="btn btn-primary btn-sm">Save Ground Truth</button>
                   </div>
                 </div>
@@ -539,6 +540,6 @@
 
   <div id="status-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
 
-  <script type="module" src="/static/app.js?v=10"></script>
+  <script type="module" src="/static/app.js?v=11"></script>
 </body>
 </html>

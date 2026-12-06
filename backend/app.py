@@ -22,8 +22,8 @@ from backend.converter import (
 )
 from backend.dataset import (
     DatasetStore,
+    EditedBlock,
     SaveGroundTruthRequest,
-    extract_editable_blocks,
 )
 from backend.exporters import wrap_standalone_accessible_html
 
@@ -419,13 +419,33 @@ async def get_corpus() -> dict[str, Any]:
     }
 
 
+class ApplyBlocksRequest(BaseModel):
+    blocks: list[EditedBlock] = []
+    reset_to_raw: bool = False
+
+
 @app.get("/api/jobs/{job_id}/blocks")
 async def get_job_blocks(job_id: str) -> dict[str, Any]:
-    job = service.get_job(job_id)
-    if job is None:
+    payload = await asyncio.to_thread(service.get_editor_blocks_payload, job_id)
+    if payload is None:
         raise HTTPException(status_code=404, detail="Job not found.")
-    blocks = extract_editable_blocks(job["outputs"]["json"])
-    return {"job_id": job_id, "blocks": blocks}
+    return payload
+
+
+@app.post("/api/jobs/{job_id}/apply-blocks")
+async def apply_job_blocks(job_id: str, req: ApplyBlocksRequest) -> JSONResponse:
+    try:
+        updated = await asyncio.to_thread(
+            service.apply_job_blocks,
+            job_id,
+            req.blocks,
+            reset_to_raw=req.reset_to_raw,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to apply block edits: {exc}") from exc
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return JSONResponse(content=updated)
 
 
 @app.post("/api/dataset/save")
@@ -438,6 +458,9 @@ async def save_dataset_sample(req: SaveGroundTruthRequest) -> JSONResponse:
         raise HTTPException(status_code=404, detail="Job directory not found.")
     try:
         saved = await asyncio.to_thread(dataset_store.save_ground_truth, req, job, job_dir)
+        updated_job = await asyncio.to_thread(service.apply_job_blocks, req.job_id, req.blocks)
+        if updated_job is not None:
+            saved["updated_job"] = updated_job
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
