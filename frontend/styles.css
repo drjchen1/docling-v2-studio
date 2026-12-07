@@ -1983,6 +1983,200 @@ dialog::backdrop {
   gap: 0.5rem;
 }
 
+/* STEM Study Generators & Local MCP Panel */
+.course-study-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding: 0.85rem 0.95rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.course-study-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.study-kind-fieldset {
+  margin: 0;
+  padding: 0.5rem 0.7rem 0.6rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-alt);
+}
+
+.study-kind-fieldset legend {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--muted);
+  padding: 0 0.25rem;
+}
+
+.study-kind-radios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem 1rem;
+}
+
+.study-radio-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.study-radio-option input[type="radio"] {
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+.study-radio-option label {
+  cursor: pointer;
+  padding: 0.15rem 0;
+}
+
+.study-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.55rem;
+}
+
+.study-viewer-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.study-viewer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.study-select-group {
+  flex: 1;
+  min-width: 14rem;
+}
+
+.study-select-group select {
+  flex: 1;
+  min-width: 11rem;
+}
+
+.study-viewer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.study-export-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.65rem;
+  background: var(--surface-alt);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}
+
+.study-export-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--muted);
+  margin-right: 0.2rem;
+}
+
+.study-rendered-body {
+  max-width: none;
+  margin: 0;
+  padding: 0.9rem 1.05rem;
+  background: var(--surface-alt);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+}
+
+.study-rendered-body > :first-child {
+  margin-top: 0;
+}
+
+.study-rendered-body .doc-formula {
+  background: var(--surface);
+}
+
+.study-solution-details {
+  margin: 0.75rem 0 1.15rem;
+  padding: 0.6rem 0.85rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+}
+
+.study-solution-details > summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--accent);
+  padding: 0.1rem 0;
+}
+
+.study-solution-body {
+  margin-top: 0.55rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.study-solution-body > :first-child {
+  margin-top: 0;
+}
+
+.study-solution-body > :last-child {
+  margin-bottom: 0;
+}
+
+.course-mcp-details {
+  padding: 0.65rem 0.85rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.course-mcp-details > summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 0.86rem;
+}
+
+.course-mcp-body {
+  margin-top: 0.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.course-mcp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.course-mcp-tools-hint {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
 @media (forced-colors: active) {
   .tablist [role="tab"][aria-selected="true"]::after {
     border-block-end-color: Highlight;

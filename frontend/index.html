@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Docling v2 Studio — Document Conversion Workbench</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d4ed8'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='system-ui,sans-serif' font-weight='700' font-size='28'%3ED2%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/styles.css?v=12">
+  <link rel="stylesheet" href="/static/styles.css?v=13">
   <script>
     window.MathJax = {
       tex: {
@@ -370,6 +370,99 @@
 
                     <div id="course-qa-thread" class="course-qa-thread"></div>
                   </section>
+
+                  <section class="course-study-section" aria-labelledby="course-study-heading">
+                    <div class="course-qa-head">
+                      <h3 id="course-study-heading" class="subheading">STEM Study Generators</h3>
+                      <span id="study-saved-count" class="pill">0 saved</span>
+                    </div>
+
+                    <form id="course-study-form" class="course-study-form" method="post" aria-labelledby="course-study-heading">
+                      <fieldset class="study-kind-fieldset">
+                        <legend>Study material type</legend>
+                        <div class="study-kind-radios">
+                          <div class="study-radio-option">
+                            <input type="radio" id="study-kind-summary" name="kind" value="summary_sheet" checked>
+                            <label for="study-kind-summary">Summary &amp; Formula Sheet</label>
+                          </div>
+                          <div class="study-radio-option">
+                            <input type="radio" id="study-kind-practice" name="kind" value="practice_problems">
+                            <label for="study-kind-practice">Practice Problems + Solutions</label>
+                          </div>
+                          <div class="study-radio-option">
+                            <input type="radio" id="study-kind-guide" name="kind" value="study_guide">
+                            <label for="study-kind-guide">Exam Review &amp; Study Guide</label>
+                          </div>
+                        </div>
+                      </fieldset>
+
+                      <div class="study-form-row">
+                        <div class="editor-field editor-field-grow">
+                          <label for="study-topic-input">Topic focus (optional — blank covers checked lectures)</label>
+                          <input
+                            id="study-topic-input"
+                            name="topic_focus"
+                            type="text"
+                            placeholder="e.g. Laplace transforms, saddle equilibria, or u-substitution"
+                          >
+                        </div>
+                        <div class="editor-field" id="study-count-field" hidden>
+                          <label for="study-problem-count">Problems</label>
+                          <select id="study-problem-count" name="problem_count">
+                            <option value="3">3 problems</option>
+                            <option value="4" selected>4 problems</option>
+                            <option value="5">5 problems</option>
+                            <option value="6">6 problems</option>
+                          </select>
+                        </div>
+                        <button type="submit" id="study-generate-btn" class="btn btn-primary">Generate</button>
+                      </div>
+                    </form>
+
+                    <div id="study-viewer-shell" class="study-viewer-shell" hidden>
+                      <div class="study-viewer-bar">
+                        <div class="control-group study-select-group">
+                          <label for="study-saved-select">Saved</label>
+                          <select id="study-saved-select"></select>
+                        </div>
+                        <div class="study-viewer-actions">
+                          <button
+                            type="button"
+                            id="study-expand-solutions-btn"
+                            class="btn btn-ghost btn-sm"
+                            aria-expanded="false"
+                            hidden
+                          >Expand all solutions</button>
+                          <button type="button" id="study-delete-btn" class="btn btn-ghost btn-sm">Delete</button>
+                        </div>
+                      </div>
+
+                      <div class="study-export-bar" role="group" aria-label="Export active study material">
+                        <span class="study-export-label">Export:</span>
+                        <a id="study-dl-html" class="btn btn-secondary btn-sm" download>Web Reader (.html)</a>
+                        <a id="study-dl-epub" class="btn btn-secondary btn-sm" download>EPUB 3 (.epub)</a>
+                        <button type="button" id="study-copy-lms-btn" class="btn btn-secondary btn-sm">Copy for LMS</button>
+                        <a id="study-dl-md" class="btn btn-ghost btn-sm" download>Markdown (.md)</a>
+                        <a id="study-dl-tex" class="btn btn-ghost btn-sm" download>LaTeX (.tex)</a>
+                      </div>
+
+                      <article id="study-rendered-body" class="doc-rendered study-rendered-body"></article>
+                    </div>
+                  </section>
+
+                  <details class="course-mcp-details">
+                    <summary>Connect External AI Tools (Local MCP Server)</summary>
+                    <div class="course-mcp-body">
+                      <p class="muted">
+                        External AI assistants (Antigravity, Claude Desktop, Cursor) can search your indexed courses, formulas, and study guides offline over stdio—zero cloud uploads required.
+                      </p>
+                      <div class="course-mcp-head">
+                        <span class="mono course-mcp-tools-hint">Tools: list_courses · search_course_notes · get_course_document · list_study_guides · get_study_guide</span>
+                        <button type="button" id="copy-mcp-config-btn" class="btn btn-secondary btn-sm">Copy MCP Config JSON</button>
+                      </div>
+                      <pre id="mcp-config-snippet" class="code-view"></pre>
+                    </div>
+                  </details>
                 </div>
               </div>
             </div>
@@ -675,6 +768,6 @@
 
   <div id="status-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
 
-  <script type="module" src="/static/app.js?v=12"></script>
+  <script type="module" src="/static/app.js?v=13"></script>
 </body>
 </html>

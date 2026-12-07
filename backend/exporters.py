@@ -738,10 +738,20 @@ def wrap_standalone_accessible_html(
     safe_pipe = html.escape(pipeline_label)
     toc_html = _build_reader_toc_html(body_html)
     has_fig_details = "doc-figure-details" in body_html
+    has_sol_details = "study-solution-details" in body_html
+    if has_fig_details and has_sol_details:
+        expand_label = "Expand solutions &amp; descriptions"
+        collapse_label = "Collapse solutions &amp; descriptions"
+    elif has_sol_details:
+        expand_label = "Expand all solutions"
+        collapse_label = "Collapse all solutions"
+    else:
+        expand_label = "Expand descriptions"
+        collapse_label = "Collapse descriptions"
     expand_btn_html = (
         '<button type="button" id="rd-expand-figs" class="rd-btn" aria-pressed="false">'
-        "Expand descriptions</button>"
-        if has_fig_details
+        f"{expand_label}</button>"
+        if (has_fig_details or has_sol_details)
         else ""
     )
     return f"""<!DOCTYPE html>
@@ -1025,6 +1035,29 @@ def wrap_standalone_accessible_html(
     .doc-figure-longdesc p {{
       margin: 0.45rem 0 0;
     }}
+    .study-solution-details {{
+      margin: 0.85rem 0 1.35rem;
+      padding: 0.65rem 0.9rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--accent);
+      border-radius: 6px;
+    }}
+    .study-solution-details > summary {{
+      cursor: pointer;
+      font-weight: 700;
+      color: var(--accent);
+    }}
+    .study-solution-body {{
+      margin-top: 0.6rem;
+      padding-top: 0.55rem;
+      border-top: 1px solid var(--border);
+    }}
+    .study-cite-ref {{
+      font-size: 0.82em;
+      color: var(--muted);
+      font-weight: 600;
+    }}
     .doc-footnote {{
       color: var(--muted);
       font-size: 0.875rem;
@@ -1121,8 +1154,8 @@ def wrap_standalone_accessible_html(
       expandBtn?.addEventListener('click', () => {{
         const next = expandBtn.getAttribute('aria-pressed') !== 'true';
         expandBtn.setAttribute('aria-pressed', String(next));
-        expandBtn.textContent = next ? 'Collapse descriptions' : 'Expand descriptions';
-        for (const d of document.querySelectorAll('details.doc-figure-details')) {{
+        expandBtn.innerHTML = next ? '{collapse_label}' : '{expand_label}';
+        for (const d of document.querySelectorAll('details.doc-figure-details, details.study-solution-details')) {{
           d.open = next;
         }}
       }});

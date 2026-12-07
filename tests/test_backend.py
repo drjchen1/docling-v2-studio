@@ -906,6 +906,229 @@ def test_course_rag_indexing_hybrid_search_and_cited_qa() -> None:
             app_module.rag_store = orig_rag
 
 
+def test_study_generators_all_exports_and_mcp_server() -> None:
+    """Verify STEM study generators, collapsible solutions, HTML/EPUB/LMS/MD/LaTeX exports, and MCP stdio server."""
+    import io
+    import json as _json
+    import xml.etree.ElementTree as ET
+    import zipfile
+    from unittest.mock import patch
+
+    from backend import rag_store as rag_module
+    from backend import study_generator as study_module
+    from backend.mcp_server import McpCourseServer
+    from backend.rag_store import CourseRagStore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        data_dir = tmp_path / "data"
+        orig_service = app_module.service
+        orig_rag = app_module.rag_store
+        try:
+            app_module.service = orig_service.__class__(data_dir=data_dir)
+            app_module.rag_store = CourseRagStore(db_path=data_dir / "library.sqlite")
+            client = TestClient(app_module.app)
+
+            info = client.get("/api/info").json()
+            assert "mcp_server" in info and info["mcp_server"]["args"]
+            assert client.get("/help").status_code == 200
+
+            course = client.post(
+                "/api/courses",
+                json={"name": "Calculus II", "code": "MATH 152"},
+            ).json()
+            course_id = course["course_id"]
+
+            notes_html = (
+                b"<!DOCTYPE html><html><body>"
+                b"<h1>Integration by Parts & Improper Integrals</h1>"
+                b"<p>For differentiable u(x) and v(x), \\int u\\,dv = uv - \\int v\\,du.</p>"
+                b"<p>The p-integral \\int_1^\\infty x^{-p}\\,dx converges iff p > 1.</p>"
+                b"</body></html>"
+            )
+            job = client.post(
+                "/api/convert",
+                files={"file": ("calc2_ibp.html", notes_html, "text/html")},
+                data={"pipeline": "standard"},
+            ).json()
+            client.post(
+                f"/api/courses/{course_id}/documents",
+                json={"job_id": job["job_id"], "title": "Lecture 3 — Integration by Parts", "use_embeddings": False},
+            )
+
+            fake_study_reply = _json.dumps(
+                {
+                    "message": {
+                        "content": (
+                            "## Practice Set: Integration Techniques\n\n"
+                            "### Problem 1 (Warm-Up)\n"
+                            "Evaluate $\\int x e^x\\,dx$ using integration by parts [1].\n\n"
+                            ":::solution[Worked Solution]\n"
+                            "Let $u_1 = x$ and $dv_1 = e^x\\,dx$, so $du_1 = dx$ and $v_1 = e^x$:\n"
+                            "\\[ \\int x e^x\\,dx = x e^x - e^x + C \\]\n"
+                            ":::\n\n"
+                            "### Problem 2 (Convergence)\n"
+                            "Determine whether $\\int_1^\\infty x^{-3}\\,dx$ converges [1].\n\n"
+                            ":::solution[Worked Solution]\n"
+                            "Since $p = 3 > 1$, the improper $p$-integral converges to $\\frac{1}{3 - 1} = \\frac{1}{2}$.\n"
+                            ":::"
+                        )
+                    }
+                }
+            ).encode("utf-8")
+
+            class _FakeStudyResp:
+                def __enter__(self):
+                    return io.BytesIO(fake_study_reply)
+
+                def __exit__(self, *args):
+                    return False
+
+            with (
+                patch.object(
+                    study_module,
+                    "detect_local_rag_models",
+                    return_value={"chat_models": [{"id": "qwen3.5:4b-mlx", "name": "qwen3.5:4b-mlx", "size_gb": 3.7}], "embed_models": []},
+                ),
+                patch.object(rag_module._LOCAL_OPENER, "open", return_value=_FakeStudyResp()),
+            ):
+                gen_res = client.post(
+                    f"/api/courses/{course_id}/study-guides",
+                    json={"kind": "practice_problems", "topic_focus": "integration", "problem_count": 2},
+                )
+            assert gen_res.status_code == 200, gen_res.text
+            art = gen_res.json()
+            art_id = art["artifact_id"]
+            assert art["kind"] == "practice_problems"
+            # Verify accessible <details> solution disclosures (no headings inside <summary>) + cite pills + math
+            assert art["rendered_html"].count('class="study-solution-details"') == 2, art["rendered_html"]
+            assert "<summary>Worked Solution</summary>" in art["rendered_html"]
+            assert 'class="cite-pill"' in art["rendered_html"]
+            assert r"\(u_1 = x\)" in art["rendered_html"]
+
+            # Verify all 5 multi-format exports on the study guide
+            r_html = client.get(f"/api/courses/{course_id}/study-guides/{art_id}/export/html")
+            assert r_html.status_code == 200
+            assert "Expand all solutions" in r_html.text
+            assert "Referenced Course Notes" in r_html.text
+
+            r_epub = client.get(f"/api/courses/{course_id}/study-guides/{art_id}/export/epub")
+            assert r_epub.status_code == 200
+            with zipfile.ZipFile(io.BytesIO(r_epub.content), "r") as zf:
+                assert zf.infolist()[0].filename == "mimetype"
+                assert zf.read("mimetype") == b"application/epub+zip"
+                for xml_name in ("META-INF/container.xml", "EPUB/package.opf", "EPUB/nav.xhtml", "EPUB/content.xhtml"):
+                    ET.fromstring(zf.read(xml_name))
+                epub_content = zf.read("EPUB/content.xhtml").decode("utf-8")
+                assert 'xmlns="http://www.w3.org/1998/Math/MathML"' in epub_content
+                assert "<summary>Worked Solution</summary>" in epub_content
+
+            r_lms = client.get(f"/api/courses/{course_id}/study-guides/{art_id}/export/lms_html")
+            assert r_lms.status_code == 200
+            assert "<script" not in r_lms.text and "class=" not in r_lms.text
+            assert "<details" in r_lms.text and "Worked Solution" in r_lms.text
+
+            r_md = client.get(f"/api/courses/{course_id}/study-guides/{art_id}/export/md")
+            assert r_md.status_code == 200
+            assert "<details>" in r_md.text and "<summary>Worked Solution</summary>" in r_md.text
+
+            r_tex = client.get(f"/api/courses/{course_id}/study-guides/{art_id}/export/tex")
+            assert r_tex.status_code == 200
+            assert r"\documentclass[11pt]{article}" in r_tex.text
+            assert r"\subsection*{Worked Solution}" in r_tex.text
+
+            # Verify local MCP server JSON-RPC 2.0 handlers over the same SQLite & jobs store
+            mcp = McpCourseServer(data_dir=data_dir)
+            init_reply = mcp.handle_message(
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}}
+            )
+            assert init_reply and init_reply["result"]["serverInfo"]["name"] == "docling-v2-studio"
+            # Notifications must return None
+            assert mcp.handle_message({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
+
+            tools_reply = mcp.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+            tool_names = {t["name"] for t in tools_reply["result"]["tools"]}
+            assert {
+                "list_courses",
+                "search_course_notes",
+                "get_course_document",
+                "list_study_guides",
+                "get_study_guide",
+            }.issubset(tool_names)
+
+            lc_reply = mcp.handle_message(
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "list_courses", "arguments": {}}}
+            )
+            assert "Calculus II" in lc_reply["result"]["content"][0]["text"]
+
+            sc_reply = mcp.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "tools/call",
+                    "params": {"name": "search_course_notes", "arguments": {"query": "improper integral converges p > 1"}},
+                }
+            )
+            assert not sc_reply["result"]["isError"]
+            assert "Integration by Parts" in sc_reply["result"]["content"][0]["text"]
+
+            doc_reply = mcp.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 5,
+                    "method": "tools/call",
+                    "params": {"name": "get_course_document", "arguments": {"job_id": job["job_id"], "format": "markdown"}},
+                }
+            )
+            assert "Integration by Parts" in doc_reply["result"]["content"][0]["text"]
+
+            sg_reply = mcp.handle_message(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 6,
+                    "method": "tools/call",
+                    "params": {"name": "get_study_guide", "arguments": {"course_id": course_id, "artifact_id": art_id}},
+                }
+            )
+            assert "Worked Solution" in sg_reply["result"]["content"][0]["text"]
+
+            res_list = mcp.handle_message({"jsonrpc": "2.0", "id": 7, "method": "resources/list"})
+            assert any(r["uri"] == f"course://{course_id}" for r in res_list["result"]["resources"])
+            res_read = mcp.handle_message(
+                {"jsonrpc": "2.0", "id": 8, "method": "resources/read", "params": {"uri": f"course://{course_id}"}}
+            )
+            assert "Calculus II" in res_read["result"]["contents"][0]["text"]
+
+            # Also verify real subprocess stdio JSON-RPC framing (zero stdout pollution)
+            import subprocess
+
+            stdio_in = (
+                _json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}})
+                + "\n"
+                + _json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"})
+                + "\n"
+                + _json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+                + "\n"
+            ).encode("utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(app_module.PROJECT_ROOT / "backend" / "mcp_server.py")],
+                input=stdio_in,
+                capture_output=True,
+                timeout=10,
+                check=True,
+            )
+            stdio_lines = [ln for ln in proc.stdout.decode("utf-8").splitlines() if ln.strip()]
+            assert len(stdio_lines) == 2, stdio_lines
+            assert _json.loads(stdio_lines[0])["id"] == 1
+            assert len(_json.loads(stdio_lines[1])["result"]["tools"]) == 5
+
+            # Delete study guide cleanly
+            assert client.delete(f"/api/courses/{course_id}/study-guides/{art_id}").status_code == 200
+        finally:
+            app_module.service = orig_service
+            app_module.rag_store = orig_rag
+
+
 if __name__ == "__main__":
     test_parse_page_range()
     print("PASS: test_parse_page_range")
@@ -921,6 +1144,8 @@ if __name__ == "__main__":
     print("PASS: test_apply_blocks_syncs_views_and_exports_while_preserving_raw_baseline")
     test_course_rag_indexing_hybrid_search_and_cited_qa()
     print("PASS: test_course_rag_indexing_hybrid_search_and_cited_qa")
+    test_study_generators_all_exports_and_mcp_server()
+    print("PASS: test_study_generators_all_exports_and_mcp_server")
     test_wcag_api_routes_and_picture_ground_truth_persistence()
     print("PASS: test_wcag_api_routes_and_picture_ground_truth_persistence")
     test_sanitize_doclang_xml_repairs_latex_and_unclosed_tags()

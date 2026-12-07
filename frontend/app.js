@@ -19,6 +19,7 @@ const state = {
   courses: [],
   activeCourseId: null,
   activeCourseDetail: null,
+  activeStudyArtifact: null,
   courseScopedJobs: new Map(), // courseId -> Set<jobId> (unchecked docs excluded)
   courseThreads: new Map(), // courseId -> Array<qaTurn>
   activeCitationOverlay: null, // { jobId, pageNo, bbox, refs, label, preview }
@@ -187,6 +188,26 @@ const el = {
   courseQaClearBtn: document.getElementById('course-qa-clear-btn'),
   courseQaSubmitBtn: document.getElementById('course-qa-submit-btn'),
   courseQaThread: document.getElementById('course-qa-thread'),
+
+  studySavedCount: document.getElementById('study-saved-count'),
+  courseStudyForm: document.getElementById('course-study-form'),
+  studyTopicInput: document.getElementById('study-topic-input'),
+  studyCountField: document.getElementById('study-count-field'),
+  studyProblemCount: document.getElementById('study-problem-count'),
+  studyGenerateBtn: document.getElementById('study-generate-btn'),
+  studyViewerShell: document.getElementById('study-viewer-shell'),
+  studySavedSelect: document.getElementById('study-saved-select'),
+  studyExpandSolutionsBtn: document.getElementById('study-expand-solutions-btn'),
+  studyDeleteBtn: document.getElementById('study-delete-btn'),
+  studyDlHtml: document.getElementById('study-dl-html'),
+  studyDlEpub: document.getElementById('study-dl-epub'),
+  studyCopyLmsBtn: document.getElementById('study-copy-lms-btn'),
+  studyDlMd: document.getElementById('study-dl-md'),
+  studyDlTex: document.getElementById('study-dl-tex'),
+  studyRenderedBody: document.getElementById('study-rendered-body'),
+
+  mcpConfigSnippet: document.getElementById('mcp-config-snippet'),
+  copyMcpConfigBtn: document.getElementById('copy-mcp-config-btn'),
 
   courseAssignDialog: document.getElementById('course-assign-dialog'),
   courseAssignForm: document.getElementById('course-assign-form'),
@@ -435,6 +456,7 @@ async function loadRuntimeInfo() {
     }
     populateVisionModelSelects(vms);
     populateRagModelSelect(info.rag_models?.chat_models || []);
+    populateMcpConfigSnippet(info.mcp_server);
     updatePipelineOptionsVisibility();
   } catch (err) {
     el.runtimeMeta.textContent = 'Backend unreachable';
@@ -498,6 +520,21 @@ function populateRagModelSelect(chatModels) {
     fallbackOpt.textContent = 'Retrieval Excerpts Only (No Ollama LLM)';
     el.courseQaModel.appendChild(fallbackOpt);
   }
+}
+
+function populateMcpConfigSnippet(mcpInfo) {
+  if (!el.mcpConfigSnippet) return;
+  const cmd = mcpInfo?.command || '/path/to/.venv/bin/python';
+  const args = mcpInfo?.args || ['/path/to/backend/mcp_server.py'];
+  const jsonObj = {
+    mcpServers: {
+      'docling-v2-studio': {
+        command: cmd,
+        args,
+      },
+    },
+  };
+  el.mcpConfigSnippet.textContent = JSON.stringify(jsonObj, null, 2);
 }
 
 function updatePipelineOptionsVisibility() {
@@ -2214,6 +2251,12 @@ async function loadActiveCourseDetail(courseId) {
     if (!state.courseScopedJobs.has(courseId)) {
       state.courseScopedJobs.set(courseId, new Set());
     }
+    const guides = detail.study_artifacts || [];
+    if (!guides.length) {
+      state.activeStudyArtifact = null;
+    } else if (!state.activeStudyArtifact || state.activeStudyArtifact.course_id !== courseId || !guides.some((g) => g.artifact_id === state.activeStudyArtifact.artifact_id)) {
+      await fetchAndRenderStudyArtifact(courseId, guides[0].artifact_id, { skipCourseRefresh: true });
+    }
     renderCourseWorkspace();
   } catch (err) {
     showError(`Could not load course details: ${err.message}`);
@@ -2232,6 +2275,7 @@ function renderCourseWorkspace() {
 
   renderCourseDocsList();
   renderCourseQaThread();
+  renderStudyGeneratorPanel();
 }
 
 function renderCourseDocsList() {
@@ -2692,6 +2736,179 @@ async function renderCourseQaThread() {
   }
 }
 
+/* ---------------- STEM Study Generators & MCP Helpers ---------------- */
+function selectedStudyKind() {
+  const checked = el.courseStudyForm?.querySelector('input[name="kind"]:checked');
+  return checked?.value || 'summary_sheet';
+}
+
+function syncStudyKindFormUI() {
+  if (!el.studyCountField) return;
+  el.studyCountField.hidden = selectedStudyKind() !== 'practice_problems';
+}
+
+async function fetchAndRenderStudyArtifact(courseId, artifactId, { skipCourseRefresh = false } = {}) {
+  if (!courseId || !artifactId) return;
+  try {
+    const res = await fetch(
+      `/api/courses/${encodeURIComponent(courseId)}/study-guides/${encodeURIComponent(artifactId)}`,
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    state.activeStudyArtifact = await res.json();
+    if (!skipCourseRefresh) {
+      await renderStudyGeneratorPanel();
+    }
+  } catch (err) {
+    showError(`Could not load study guide: ${err.message}`);
+  }
+}
+
+function syncExpandSolutionsButtonState() {
+  if (!el.studyExpandSolutionsBtn || !el.studyRenderedBody) return;
+  const detailsEls = Array.from(el.studyRenderedBody.querySelectorAll('details.study-solution-details'));
+  if (!detailsEls.length) {
+    el.studyExpandSolutionsBtn.hidden = true;
+    return;
+  }
+  el.studyExpandSolutionsBtn.hidden = false;
+  const allOpen = detailsEls.every((d) => d.open);
+  el.studyExpandSolutionsBtn.setAttribute('aria-expanded', String(allOpen));
+  el.studyExpandSolutionsBtn.textContent = allOpen ? 'Collapse all solutions' : 'Expand all solutions';
+}
+
+async function renderStudyGeneratorPanel() {
+  const detail = state.activeCourseDetail;
+  if (!detail || !el.studyViewerShell) return;
+
+  const guides = detail.study_artifacts || [];
+  if (el.studySavedCount) {
+    el.studySavedCount.textContent = `${guides.length} saved`;
+  }
+
+  if (!guides.length || !state.activeStudyArtifact || state.activeStudyArtifact.course_id !== detail.course_id) {
+    el.studyViewerShell.hidden = true;
+    return;
+  }
+
+  el.studyViewerShell.hidden = false;
+  el.studySavedSelect.replaceChildren();
+  for (const g of guides) {
+    const opt = document.createElement('option');
+    opt.value = g.artifact_id;
+    opt.textContent = g.title;
+    el.studySavedSelect.appendChild(opt);
+  }
+  const art = state.activeStudyArtifact;
+  el.studySavedSelect.value = art.artifact_id;
+
+  const expBase = `/api/courses/${encodeURIComponent(detail.course_id)}/study-guides/${encodeURIComponent(art.artifact_id)}/export`;
+  if (el.studyDlHtml) el.studyDlHtml.href = `${expBase}/html`;
+  if (el.studyDlEpub) el.studyDlEpub.href = `${expBase}/epub`;
+  if (el.studyDlMd) el.studyDlMd.href = `${expBase}/md`;
+  if (el.studyDlTex) el.studyDlTex.href = `${expBase}/tex`;
+
+  safeSetDocumentHTML(el.studyRenderedBody, art.rendered_html || '<p class="muted">(Empty study guide)</p>');
+
+  const citeByIndex = new Map((art.citations || []).map((c) => [Number(c.cite_index), c]));
+  for (const pill of el.studyRenderedBody.querySelectorAll('.cite-pill')) {
+    const rawNum = pill.getAttribute('data-cite') || pill.textContent?.match(/^\[(\d+)\b/)?.[1];
+    const citeObj = citeByIndex.get(Number(rawNum));
+    if (citeObj) {
+      pill.addEventListener('click', () => jumpToCourseCitation(citeObj));
+    }
+  }
+
+  for (const det of el.studyRenderedBody.querySelectorAll('details.study-solution-details')) {
+    det.addEventListener('toggle', syncExpandSolutionsButtonState);
+  }
+  syncExpandSolutionsButtonState();
+
+  if (window.MathJax?.typesetPromise) {
+    try {
+      window.MathJax.typesetClear?.([el.studyRenderedBody]);
+      await window.MathJax.typesetPromise([el.studyRenderedBody]);
+    } catch {
+      // Non-fatal
+    }
+  }
+}
+
+async function handleGenerateStudyGuide(e) {
+  e.preventDefault();
+  const courseId = state.activeCourseId;
+  if (!courseId || state.busy) return;
+  clearError();
+
+  if (state.blocksDirty && state.job?.courses?.some((c) => c.course_id === courseId)) {
+    await syncEditedBlocksToJob({ silent: true });
+  }
+
+  const scopedJobIds = getScopedCourseJobIds(courseId);
+  if (Array.isArray(scopedJobIds) && scopedJobIds.length === 0) {
+    showError('At least one course document must be checked to generate study materials.');
+    return;
+  }
+
+  const kind = selectedStudyKind();
+  const topicFocus = el.studyTopicInput?.value.trim() || '';
+  const probCount = parseInt(el.studyProblemCount?.value || '4', 10) || 4;
+  const chosenModel = el.courseQaModel?.value || 'auto';
+
+  const labelMap = {
+    summary_sheet: 'Generating Summary & Formula Sheet…',
+    practice_problems: `Generating ${probCount} Practice Problems with Worked Solutions…`,
+    study_guide: 'Generating Exam Review & Study Guide…',
+  };
+  setBusy(true, labelMap[kind] || 'Generating study guide…');
+  el.studyGenerateBtn.disabled = true;
+
+  try {
+    const res = await fetch(`/api/courses/${encodeURIComponent(courseId)}/study-guides`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind,
+        topic_focus: topicFocus,
+        problem_count: probCount,
+        model: chosenModel,
+        job_ids: scopedJobIds,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+
+    state.activeStudyArtifact = data;
+    await loadActiveCourseDetail(courseId);
+    announce(`Generated ${data.title}.`);
+  } catch (err) {
+    showError(`Study generation failed: ${err.message}`);
+  } finally {
+    setBusy(false);
+    el.studyGenerateBtn.disabled = false;
+  }
+}
+
+async function copyStudyLmsHtml() {
+  const art = state.activeStudyArtifact;
+  if (!art) return;
+  clearError();
+  try {
+    const url = `/api/courses/${encodeURIComponent(art.course_id)}/study-guides/${encodeURIComponent(art.artifact_id)}/export/lms_html`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const lmsHtml = await res.text();
+    await navigator.clipboard.writeText(lmsHtml);
+    const prev = el.studyCopyLmsBtn.textContent;
+    el.studyCopyLmsBtn.textContent = 'Copied for LMS!';
+    setTimeout(() => {
+      el.studyCopyLmsBtn.textContent = prev;
+    }, 1500);
+    announce('Copied study guide HTML snippet for Canvas and LMS.');
+  } catch (err) {
+    showError(`Copy for LMS failed: ${err.message}`);
+  }
+}
+
 /* ---------------- Event Wiring ---------------- */
 function wireEvents() {
   el.pipelineSelect.addEventListener('change', () => {
@@ -2829,6 +3046,70 @@ function wireEvents() {
       state.courseThreads.delete(state.activeCourseId);
       renderCourseQaThread();
       announce('Cleared Q&A thread.');
+    }
+  });
+
+  // STEM Study Generators & MCP Config events
+  for (const radio of el.courseStudyForm?.querySelectorAll('input[name="kind"]') || []) {
+    radio.addEventListener('change', syncStudyKindFormUI);
+  }
+  syncStudyKindFormUI();
+  el.courseStudyForm?.addEventListener('submit', handleGenerateStudyGuide);
+  el.studySavedSelect?.addEventListener('change', async () => {
+    if (state.activeCourseId && el.studySavedSelect.value) {
+      await fetchAndRenderStudyArtifact(state.activeCourseId, el.studySavedSelect.value);
+    }
+  });
+  el.studyExpandSolutionsBtn?.addEventListener('click', () => {
+    const expand = el.studyExpandSolutionsBtn.getAttribute('aria-expanded') !== 'true';
+    for (const det of el.studyRenderedBody?.querySelectorAll('details.study-solution-details') || []) {
+      det.open = expand;
+    }
+    syncExpandSolutionsButtonState();
+    announce(expand ? 'Expanded all worked solutions.' : 'Collapsed all worked solutions.');
+  });
+  let studyDeleteTimer = null;
+  el.studyDeleteBtn?.addEventListener('click', async () => {
+    const art = state.activeStudyArtifact;
+    if (!art) return;
+    if (el.studyDeleteBtn.dataset.armed !== 'true') {
+      el.studyDeleteBtn.dataset.armed = 'true';
+      el.studyDeleteBtn.textContent = 'Confirm?';
+      clearTimeout(studyDeleteTimer);
+      studyDeleteTimer = setTimeout(() => {
+        delete el.studyDeleteBtn.dataset.armed;
+        el.studyDeleteBtn.textContent = 'Delete';
+      }, 3500);
+      return;
+    }
+    clearTimeout(studyDeleteTimer);
+    delete el.studyDeleteBtn.dataset.armed;
+    el.studyDeleteBtn.textContent = 'Delete';
+    try {
+      const res = await fetch(
+        `/api/courses/${encodeURIComponent(art.course_id)}/study-guides/${encodeURIComponent(art.artifact_id)}`,
+        { method: 'DELETE' },
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      state.activeStudyArtifact = null;
+      await loadActiveCourseDetail(art.course_id);
+      announce(`Deleted ${art.title}.`);
+    } catch (err) {
+      showError(`Could not delete study guide: ${err.message}`);
+    }
+  });
+  el.studyCopyLmsBtn?.addEventListener('click', copyStudyLmsHtml);
+  el.copyMcpConfigBtn?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(el.mcpConfigSnippet?.textContent || '');
+      const prev = el.copyMcpConfigBtn.textContent;
+      el.copyMcpConfigBtn.textContent = 'Copied!';
+      setTimeout(() => {
+        el.copyMcpConfigBtn.textContent = prev;
+      }, 1500);
+      announce('Copied MCP server JSON configuration to clipboard.');
+    } catch (err) {
+      showError(`Clipboard copy failed: ${err.message}`);
     }
   });
 

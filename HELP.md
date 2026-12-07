@@ -12,8 +12,9 @@ Welcome to **Docling v2 Studio**. This guide walks through converting handwritte
 4. [Making Hand-Drawn & Computer Figures Accessible](#4-making-hand-drawn--computer-figures-accessible)
 5. [Touching Up Notes with the Ground Truth Editor & Crop Re-Read](#5-touching-up-notes-with-the-ground-truth-editor--crop-re-read)
 6. [Publishing to Web Reader, EPUB 3, Canvas / LMS & Overleaf](#6-publishing-to-web-reader-epub-3-canvas--lms--overleaf)
-7. [Optional: Calibrating a Personal Handwriting LoRA Model](#7-optional-calibrating-a-personal-handwriting-lora-model)
-8. [Troubleshooting & 8 GB Mac Tips](#8-troubleshooting--8-gb-mac-tips)
+7. [Course Hub: Opt-In RAG, Study Generators & External AI (MCP)](#7-course-hub-opt-in-rag-study-generators--external-ai-mcp)
+8. [Optional: Calibrating a Personal Handwriting LoRA Model](#8-optional-calibrating-a-personal-handwriting-lora-model)
+9. [Troubleshooting & 8 GB Mac Tips](#9-troubleshooting--8-gb-mac-tips)
 
 ---
 
@@ -107,7 +108,27 @@ Click **Export** in the top bar (or use the download links after saving Ground T
 
 ---
 
-## 7. Optional: Calibrating a Personal Handwriting LoRA Model
+## 7. Course Hub: Opt-In RAG, Study Generators & External AI (MCP)
+
+Docling v2 Studio includes an opt-in **Course Hub** tab for turning verified lecture notes into a searchable STEM knowledge base and study packet generator:
+
+1. **Opt-In Indexing (`+ Add to Course`):**
+   - Nothing is indexed automatically. When a converted document is ready, click **`+ Add to Course`** in the right-pane toolbar to assign it to an existing course collection or create a new one (e.g., `MATH 240 · Differential Equations`).
+   - Docling's structure-aware chunker keeps theorem statements attached to their equations, preserves tables intact, and indexes figure captions, `alt` summaries, visual descriptions, and chart tables alongside normalized scan bounding boxes.
+   - Any subsequent edits in **Ground Truth Editor**, **Refine Crops**, **Enrich Figures**, or **Auto-fix WCAG** automatically re-sync that lecture across all courses it belongs to.
+2. **Ask Course Notes (Cited Scan Q&A):**
+   - Open the **Course Hub** tab, check or uncheck specific lectures under **Indexed Course Documents** to scope your query, and ask a question (e.g., *"Summarize the key theorems"* or *"Walk through the Laplace transform table"*).
+   - Click any inline **`[1 · Lecture p.X]`** citation pill (or **Highlight on Scan** inside **Matched Course Sources**) to load that lecture's original scan in the left pane and highlight the exact handwritten bounding box.
+3. **STEM Study Generators & Multi-Format Publishing:**
+   - Choose **Summary & Formula Sheet**, **Practice Problems + Solutions** (each problem includes an accessible collapsible **Worked Solution** disclosure so students can try the problem before revealing the steps), or **Exam Review & Study Guide**, optionally enter a **Topic focus**, and click **Generate**.
+   - Every generated study guide is saved in your local course library and can be exported directly to **Accessible Web Reader (`.html`)**, **Accessible EPUB 3 (`.epub` with native W3C MathML)**, **Canvas / LMS (`Copy for LMS`)**, **Markdown (`.md`)**, or **Overleaf LaTeX (`.tex`)**.
+4. **Connect External AI Tools (Local MCP Server):**
+   - Expand **Connect External AI Tools (Local MCP Server)** at the bottom of **Course Hub** and click **Copy MCP Config JSON**.
+   - Paste into your MCP client config (Antigravity, Claude Desktop, Cursor) to expose `list_courses`, `search_course_notes`, `get_course_document`, `list_study_guides`, and `get_study_guide` offline over stdio.
+
+---
+
+## 8. Optional: Calibrating a Personal Handwriting LoRA Model
 
 If you convert many pages in your own handwriting and want the fast 500M model to learn your personal penmanship:
 
@@ -122,7 +143,7 @@ If you convert many pages in your own handwriting and want the fast 500M model t
 
 ---
 
-## 8. Troubleshooting & 8 GB Mac Tips
+## 9. Troubleshooting & 8 GB Mac Tips
 
 - **`Enrich Figures (VLM)` or `Re-read crop` says no Ollama VLM found:**
   Make sure the [Ollama](https://ollama.com/) app is running and pull a compact vision model:

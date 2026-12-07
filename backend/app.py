@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sys
 from pathlib import Path
 from typing import Any, Literal
 
@@ -27,6 +28,12 @@ from backend.dataset import (
 )
 from backend.exporters import wrap_standalone_accessible_html
 from backend.rag_store import CourseRagStore, detect_local_rag_models
+from backend.study_generator import (
+    StudyKind,
+    export_study_artifact,
+    generate_course_study_artifact,
+    render_study_html,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
@@ -146,6 +153,10 @@ async def get_info() -> dict[str, Any]:
         "rag_models": rag_models,
         "supported_extensions": sorted(SUPPORTED_EXTENSIONS),
         "loaded_pipeline": str(service._cached_key[0]) if service._cached_key else None,
+        "mcp_server": {
+            "command": sys.executable,
+            "args": [str(PROJECT_ROOT / "backend" / "mcp_server.py")],
+        },
     }
 
 
@@ -646,3 +657,77 @@ async def ask_course(course_id: str, req: AskCourseRequest) -> JSONResponse:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return JSONResponse(content=result)
+
+
+class GenerateStudyGuideRequest(BaseModel):
+    kind: StudyKind = "summary_sheet"
+    topic_focus: str = ""
+    problem_count: int = 4
+    model: str = "auto"
+    job_ids: list[str] | None = None
+
+
+@app.get("/api/courses/{course_id}/study-guides")
+async def list_course_study_guides(course_id: str) -> dict[str, Any]:
+    course = await asyncio.to_thread(rag_store.get_course, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    guides = await asyncio.to_thread(rag_store.list_study_artifacts, course_id)
+    return {"study_artifacts": guides}
+
+
+@app.post("/api/courses/{course_id}/study-guides")
+async def create_course_study_guide(course_id: str, req: GenerateStudyGuideRequest) -> JSONResponse:
+    if (service.hardware.get("ram_gb") or 16) <= 10:
+        await asyncio.to_thread(service.unload_models)
+    try:
+        generated = await asyncio.to_thread(
+            generate_course_study_artifact,
+            rag_store,
+            course_id=course_id,
+            kind=req.kind,
+            topic_focus=req.topic_focus,
+            problem_count=req.problem_count,
+            model=req.model,
+            job_ids=req.job_ids,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return JSONResponse(content=generated)
+
+
+@app.get("/api/courses/{course_id}/study-guides/{artifact_id}")
+async def get_course_study_guide(course_id: str, artifact_id: str) -> JSONResponse:
+    artifact = await asyncio.to_thread(rag_store.get_study_artifact, course_id, artifact_id)
+    if artifact is None:
+        raise HTTPException(status_code=404, detail="Study guide not found.")
+    artifact["rendered_html"] = render_study_html(
+        artifact["markdown_content"],
+        artifact.get("citations") or [],
+        interactive_citations=True,
+    )
+    return JSONResponse(content=artifact)
+
+
+@app.delete("/api/courses/{course_id}/study-guides/{artifact_id}")
+async def delete_course_study_guide(course_id: str, artifact_id: str) -> dict[str, Any]:
+    deleted = await asyncio.to_thread(rag_store.delete_study_artifact, course_id, artifact_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Study guide not found.")
+    return {"deleted": True, "artifact_id": artifact_id}
+
+
+@app.get("/api/courses/{course_id}/study-guides/{artifact_id}/export/{fmt}")
+async def export_course_study_guide(course_id: str, artifact_id: str, fmt: str) -> Response:
+    artifact = await asyncio.to_thread(rag_store.get_study_artifact, course_id, artifact_id)
+    if artifact is None:
+        raise HTTPException(status_code=404, detail="Study guide not found.")
+    exported = await asyncio.to_thread(export_study_artifact, artifact, fmt)
+    if exported is None:
+        raise HTTPException(status_code=404, detail=f"Unsupported study guide export format '{fmt}'.")
+    content_bytes, media_type, download_name = exported
+    return Response(
+        content=content_bytes,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{download_name}"'},
+    )

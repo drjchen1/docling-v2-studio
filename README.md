@@ -1,6 +1,6 @@
 # Docling v2 Studio
 
-**Docling v2 Studio** is a local-first workbench that converts handwritten STEM lecture notes, scanned PDFs, and mixed documents (with hand-drawn sketches or computer-generated plots) into **WCAG 2.2 AA accessible** formats—powered by **[Docling v2](https://docling.ai/)**, **Apple Silicon MLX**, and optional **local Ollama vision specialists**.
+**Docling v2 Studio** is a local-first workbench and **STEM Course RAG & Study Hub** that converts handwritten lecture notes, scanned PDFs, and mixed documents (with hand-drawn sketches or computer-generated plots) into **WCAG 2.2 AA accessible** formats—powered by **[Docling v2](https://docling.ai/)**, **Apple Silicon MLX**, and optional **local Ollama specialists**.
 
 Everything runs **100% locally on your own computer** (designed and benchmarked on an **8 GB Apple Silicon Mac**): no cloud uploads, no API keys, and full human-in-the-loop editing over Docling's spatial `DoclingDocument` AST.
 
@@ -43,6 +43,13 @@ From a single verified document, export to:
 - Per-block **Re-read crop** button (with inline cropped handwriting preview), **Merge ↑**, live MathJax preview, interactive **table cell grid editor**, and **3-field figure accessibility editor** (Visible Caption, Short Plain-Text Alt, Long Visual Description).
 - Built-in **10-document Handwriting Calibration Corpus** (`/corpus`) and **Apple Silicon MLX LoRA** training scripts (`training/`) for personal handwriting adaptation.
 
+### 6. Course Hub: Opt-In Hybrid RAG, Cited Scan Q&A, Study Generators & Local MCP
+- **Opt-In Course Collections (`data/library.sqlite`):** Organize converted lectures into courses (e.g., `MATH 240 · Differential Equations`). Nothing is indexed unless you click **`+ Add to Course`**—and any later edits in Ground Truth Editor automatically re-sync indexed chunks in <0.1s.
+- **Structure- & Math-Aware Hybrid Search:** Uses Docling's `HierarchicalChunker` + `PictureMeta` figure chunks with Reciprocal Rank Fusion over SQLite `FTS5` BM25, exact LaTeX/symbol token boosting, and optional Ollama dense embeddings.
+- **Click-to-Handwriting Citations:** Inline `[1 · Lecture p.X]` pills in Q&A answers and study guides load the cited document in the left pane, navigate to the exact page, and highlight the matching handwritten bounding box.
+- **STEM Study Generators (Publish Everywhere):** Generate **Summary & Formula Sheets**, **Practice Problems** with accessible collapsible `<details>` worked solutions, and **Exam Review & Study Guides**—and export any generated guide directly to **Accessible Web Reader (`.html`)**, **Accessible EPUB 3 (`.epub` with native W3C MathML)**, **Canvas / LMS (`Copy for LMS`)**, **Markdown (`.md`)**, or **Overleaf LaTeX (`.tex`)**.
+- **External AI Tool Access (Local MCP Server):** Connect Antigravity, Claude Desktop, or Cursor directly to your local course library via `backend/mcp_server.py` (`list_courses`, `search_course_notes`, `get_course_document`, `list_study_guides`, `get_study_guide`).
+
 ---
 
 ## Quick Start
@@ -50,9 +57,10 @@ From a single verified document, export to:
 ### Prerequisites
 - **Python 3.11+** (3.12–3.14 supported)
 - **macOS on Apple Silicon** recommended for `mlx-vlm` acceleration (runs via PyTorch/CPU on Linux/Windows/Intel Macs)
-- *(Optional, recommended for Crop Re-Read & VLM Figure Descriptions)* **[Ollama](https://ollama.com/)** with a compact vision model:
+- *(Optional, recommended for Crop Re-Read, VLM Figure Descriptions, Course Q&A & Study Guides)* **[Ollama](https://ollama.com/)**:
   ```bash
-  ollama pull qwen3.5:0.8b-mlx
+  ollama pull qwen3.5:0.8b-mlx   # Fast high-res equation/handwriting crop specialist (~1.2 GB)
+  ollama pull qwen3.5:4b-mlx     # Grounded STEM Course Q&A & Study Generator (~3.7 GB)
   ```
 
 ### Installation
@@ -113,6 +121,9 @@ docling-v2-studio/
 │   ├── crop_specialist.py      # Two-speed suspicious-block detector & Ollama crop OCR
 │   ├── exporters.py            # Accessible STEM Reader HTML, Markdown, LaTeX & layout extractors
 │   ├── publishers.py           # OCF 3.3 EPUB (native W3C MathML) & Canvas/LMS HTML exporters
+│   ├── rag_store.py            # SQLite FTS5 + Math + Vector Course RAG store & cited Q&A
+│   ├── study_generator.py      # STEM Study Generators & HTML/EPUB/LMS/MD/LaTeX study publishers
+│   ├── mcp_server.py           # Zero-dependency stdio MCP server for external AI tools
 │   └── dataset.py              # Ground Truth block/table/figure patching & paired dataset store
 ├── frontend/
 │   ├── index.html              # Semantic HTML5 split-pane workbench & native modal dialogs

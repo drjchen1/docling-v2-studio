@@ -399,6 +399,21 @@ class CourseRagStore:
                     search_text,
                     tokenize='unicode61'
                 );
+
+                CREATE TABLE IF NOT EXISTS study_artifacts (
+                    artifact_id TEXT PRIMARY KEY,
+                    course_id TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    topic_focus TEXT NOT NULL DEFAULT '',
+                    model_used TEXT,
+                    markdown_content TEXT NOT NULL,
+                    citations_json TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (course_id) REFERENCES courses(course_id) ON DELETE CASCADE
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_study_course ON study_artifacts(course_id, created_at DESC);
                 """
             )
 
@@ -449,8 +464,18 @@ class CourseRagStore:
                 """,
                 (course_id,),
             ).fetchall()
+            guides = conn.execute(
+                """
+                SELECT artifact_id, course_id, kind, title, topic_focus, model_used, created_at
+                FROM study_artifacts
+                WHERE course_id = ?
+                ORDER BY created_at DESC
+                """,
+                (course_id,),
+            ).fetchall()
             result = dict(row)
             result["documents"] = [dict(d) for d in docs]
+            result["study_artifacts"] = [dict(g) for g in guides]
             result["doc_count"] = len(result["documents"])
             result["total_chunks"] = sum(int(d["chunk_count"]) for d in result["documents"])
             return result
@@ -861,6 +886,141 @@ class CourseRagStore:
             "model_used": resolved_model,
             "citations": citations,
         }
+
+    def sample_course_chunks(
+        self,
+        course_id: str,
+        *,
+        max_chunks: int = 12,
+        job_ids: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Select a balanced spread of chunks across all (or scoped) documents in a course."""
+        job_filter = set(job_ids) if job_ids else None
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM chunks WHERE course_id = ? ORDER BY job_id, chunk_index",
+                (course_id,),
+            ).fetchall()
+        filtered = [r for r in rows if job_filter is None or r["job_id"] in job_filter]
+        if not filtered:
+            return []
+
+        if len(filtered) <= max_chunks:
+            chosen = filtered
+        else:
+            # Stratified stride across reading order so every lecture contributes evenly
+            step = len(filtered) / float(max_chunks)
+            chosen_indices = sorted({min(len(filtered) - 1, int(i * step)) for i in range(max_chunks)})
+            chosen = [filtered[idx] for idx in chosen_indices]
+
+        out: list[dict[str, Any]] = []
+        for idx, r in enumerate(chosen, start=1):
+            out.append(
+                {
+                    "cite_index": idx,
+                    "chunk_id": int(r["chunk_id"]),
+                    "course_id": r["course_id"],
+                    "job_id": r["job_id"],
+                    "doc_title": r["doc_title"],
+                    "page_no": int(r["page_no"]),
+                    "kind": r["kind"],
+                    "heading_path": r["heading_path"],
+                    "self_ref": r["self_ref"],
+                    "refs": json.loads(r["refs_json"] or "[]"),
+                    "bbox": json.loads(r["bbox_json"]) if r["bbox_json"] else None,
+                    "figure_url": r["figure_url"],
+                    "content": r["content"],
+                    "score": 1.0,
+                }
+            )
+        return out
+
+    def search_all_courses(self, query: str, *, top_k: int = 8) -> list[dict[str, Any]]:
+        """Search across every course collection and return the highest-scoring chunks."""
+        courses = self.list_courses()
+        combined: list[dict[str, Any]] = []
+        for c in courses:
+            hits = self.search_course(c["course_id"], query, top_k=top_k)
+            for h in hits:
+                h["course_name"] = c["name"]
+                h["course_code"] = c["code"]
+                combined.append(h)
+        combined.sort(key=lambda item: (-float(item.get("score") or 0.0), item["chunk_id"]))
+        trimmed = combined[: max(1, top_k)]
+        for idx, item in enumerate(trimmed, start=1):
+            item["cite_index"] = idx
+        return trimmed
+
+    def save_study_artifact(
+        self,
+        *,
+        course_id: str,
+        kind: str,
+        title: str,
+        topic_focus: str,
+        model_used: str | None,
+        markdown_content: str,
+        citations: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        artifact_id = f"{kind[:12].replace('_', '-')}-{uuid.uuid4().hex[:8]}"
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO study_artifacts (
+                    artifact_id, course_id, kind, title, topic_focus, model_used,
+                    markdown_content, citations_json, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    artifact_id,
+                    course_id,
+                    kind,
+                    title.strip(),
+                    topic_focus.strip(),
+                    model_used,
+                    markdown_content,
+                    json.dumps(citations),
+                    now,
+                ),
+            )
+            conn.execute("UPDATE courses SET updated_at = ? WHERE course_id = ?", (now, course_id))
+        return self.get_study_artifact(course_id, artifact_id)  # type: ignore[return-value]
+
+    def list_study_artifacts(self, course_id: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT artifact_id, course_id, kind, title, topic_focus, model_used, created_at
+                FROM study_artifacts
+                WHERE course_id = ?
+                ORDER BY created_at DESC
+                """,
+                (course_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_study_artifact(self, course_id: str, artifact_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM study_artifacts WHERE course_id = ? AND artifact_id = ?",
+                (course_id, artifact_id),
+            ).fetchone()
+            if row is None:
+                return None
+            data = dict(row)
+            citations = json.loads(data.pop("citations_json", "[]") or "[]")
+            data["citations"] = citations
+            return data
+
+    def delete_study_artifact(self, course_id: str, artifact_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM study_artifacts WHERE course_id = ? AND artifact_id = ?",
+                (course_id, artifact_id),
+            )
+            return cur.rowcount > 0
 
 
 def render_markdown_with_math_and_citations(
