@@ -26,6 +26,7 @@ from backend.dataset import (
     SaveGroundTruthRequest,
 )
 from backend.exporters import wrap_standalone_accessible_html
+from backend.rag_store import CourseRagStore, detect_local_rag_models
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
@@ -36,6 +37,12 @@ DATASET_DIR = PROJECT_ROOT / "dataset"
 
 service = DoclingStudioService(data_dir=DATA_DIR)
 dataset_store = DatasetStore(dataset_dir=DATASET_DIR, corpus_dir=CORPUS_DIR)
+rag_store = CourseRagStore(db_path=DATA_DIR / "library.sqlite")
+
+
+def _attach_job_courses(job: dict[str, Any]) -> dict[str, Any]:
+    job["courses"] = rag_store.courses_for_job(job["job_id"])
+    return job
 
 app = FastAPI(
     title="Docling v2 Studio",
@@ -128,11 +135,15 @@ async def apple_touch_icon() -> Response:
 
 @app.get("/api/info")
 async def get_info() -> dict[str, Any]:
-    vision_models = await asyncio.to_thread(detect_local_vision_models)
+    vision_models, rag_models = await asyncio.gather(
+        asyncio.to_thread(detect_local_vision_models),
+        asyncio.to_thread(detect_local_rag_models),
+    )
     return {
         "hardware": service.hardware,
         "pipelines": list_pipelines(service.hardware, service.models_dir),
         "vision_models": vision_models,
+        "rag_models": rag_models,
         "supported_extensions": sorted(SUPPORTED_EXTENSIONS),
         "loaded_pipeline": str(service._cached_key[0]) if service._cached_key else None,
     }
@@ -197,7 +208,7 @@ async def convert_document(
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Docling conversion failed: {exc}") from exc
 
-    return JSONResponse(content=result)
+    return JSONResponse(content=_attach_job_courses(result))
 
 
 @app.post("/api/jobs/{job_id}/reconvert")
@@ -265,7 +276,7 @@ async def reconvert_job(
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Docling conversion failed: {exc}") from exc
 
-    return JSONResponse(content=result)
+    return JSONResponse(content=_attach_job_courses(result))
 
 
 @app.get("/api/jobs")
@@ -278,7 +289,7 @@ async def get_job(job_id: str) -> JSONResponse:
     job = service.get_job(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found.")
-    return JSONResponse(content=job)
+    return JSONResponse(content=_attach_job_courses(job))
 
 
 @app.delete("/api/jobs/{job_id}")
@@ -286,6 +297,7 @@ async def delete_job(job_id: str) -> dict[str, Any]:
     deleted = service.delete_job(job_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Job not found.")
+    await asyncio.to_thread(rag_store.remove_job_everywhere, job_id)
     return {"deleted": True, "job_id": job_id}
 
 
@@ -327,7 +339,8 @@ async def enrich_job_figures(job_id: str, req: EnrichFiguresRequest) -> JSONResp
     )
     if updated is None:
         raise HTTPException(status_code=404, detail="Job not found.")
-    return JSONResponse(content=updated)
+    await asyncio.to_thread(rag_store.reindex_job_everywhere, updated)
+    return JSONResponse(content=_attach_job_courses(updated))
 
 
 @app.post("/api/jobs/{job_id}/wcag-autofix")
@@ -335,7 +348,8 @@ async def remediate_job_wcag(job_id: str) -> JSONResponse:
     updated = await asyncio.to_thread(service.remediate_job_wcag, job_id)
     if updated is None:
         raise HTTPException(status_code=404, detail="Job not found.")
-    return JSONResponse(content=updated)
+    await asyncio.to_thread(rag_store.reindex_job_everywhere, updated)
+    return JSONResponse(content=_attach_job_courses(updated))
 
 
 class HybridRefineRequest(BaseModel):
@@ -355,7 +369,8 @@ async def hybrid_refine_job(job_id: str, req: HybridRefineRequest) -> JSONRespon
     )
     if updated is None:
         raise HTTPException(status_code=404, detail="Job not found.")
-    return JSONResponse(content=updated)
+    await asyncio.to_thread(rag_store.reindex_job_everywhere, updated)
+    return JSONResponse(content=_attach_job_courses(updated))
 
 
 class RereadCropRequest(BaseModel):
@@ -382,7 +397,7 @@ async def reread_single_crop(job_id: str, req: RereadCropRequest) -> JSONRespons
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     if result is None:
         raise HTTPException(status_code=404, detail="Job not found.")
-    return JSONResponse(content=result)
+    return JSONResponse(content=_attach_job_courses(result))
 
 
 @app.post("/api/unload")
@@ -445,7 +460,8 @@ async def apply_job_blocks(job_id: str, req: ApplyBlocksRequest) -> JSONResponse
         raise HTTPException(status_code=500, detail=f"Failed to apply block edits: {exc}") from exc
     if updated is None:
         raise HTTPException(status_code=404, detail="Job not found.")
-    return JSONResponse(content=updated)
+    await asyncio.to_thread(rag_store.reindex_job_everywhere, updated)
+    return JSONResponse(content=_attach_job_courses(updated))
 
 
 @app.post("/api/dataset/save")
@@ -460,7 +476,8 @@ async def save_dataset_sample(req: SaveGroundTruthRequest) -> JSONResponse:
         saved = await asyncio.to_thread(dataset_store.save_ground_truth, req, job, job_dir)
         updated_job = await asyncio.to_thread(service.apply_job_blocks, req.job_id, req.blocks)
         if updated_job is not None:
-            saved["updated_job"] = updated_job
+            await asyncio.to_thread(rag_store.reindex_job_everywhere, updated_job)
+            saved["updated_job"] = _attach_job_courses(updated_job)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -488,3 +505,144 @@ async def download_dataset_file(doc_id: str, variant: str, fmt: str) -> FileResp
         raise HTTPException(status_code=404, detail="Dataset artifact not found.")
     path, media_type = found
     return FileResponse(path, media_type=media_type, filename=f"{doc_id}_{variant}_{path.name}")
+
+
+# ---------------- Course Collections, Hybrid RAG & Cited Q&A API ----------------
+
+class CreateCourseRequest(BaseModel):
+    name: str
+    code: str = ""
+    description: str = ""
+
+
+class IndexCourseDocumentRequest(BaseModel):
+    job_id: str
+    title: str = ""
+    use_embeddings: bool = True
+
+
+class SearchCourseRequest(BaseModel):
+    query: str
+    top_k: int = 6
+    job_ids: list[str] | None = None
+
+
+class AskCourseRequest(BaseModel):
+    question: str
+    model: str = "auto"
+    top_k: int = 6
+    job_ids: list[str] | None = None
+
+
+@app.get("/api/courses")
+async def list_courses() -> dict[str, Any]:
+    courses = await asyncio.to_thread(rag_store.list_courses)
+    return {"courses": courses}
+
+
+@app.post("/api/courses")
+async def create_course(req: CreateCourseRequest) -> JSONResponse:
+    try:
+        created = await asyncio.to_thread(
+            rag_store.create_course,
+            name=req.name,
+            code=req.code,
+            description=req.description,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return JSONResponse(content=created)
+
+
+@app.get("/api/courses/{course_id}")
+async def get_course(course_id: str) -> JSONResponse:
+    course = await asyncio.to_thread(rag_store.get_course, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    return JSONResponse(content=course)
+
+
+@app.delete("/api/courses/{course_id}")
+async def delete_course(course_id: str) -> dict[str, Any]:
+    deleted = await asyncio.to_thread(rag_store.delete_course, course_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    return {"deleted": True, "course_id": course_id}
+
+
+@app.post("/api/courses/{course_id}/documents")
+async def add_document_to_course(course_id: str, req: IndexCourseDocumentRequest) -> JSONResponse:
+    job = service.get_job(req.job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    if (service.hardware.get("ram_gb") or 16) <= 10 and req.use_embeddings:
+        await asyncio.to_thread(service.unload_models)
+    try:
+        indexed = await asyncio.to_thread(
+            rag_store.index_job_into_course,
+            course_id=course_id,
+            job=job,
+            custom_title=req.title,
+            use_embeddings=req.use_embeddings,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    course = await asyncio.to_thread(rag_store.get_course, course_id)
+    job_courses = await asyncio.to_thread(rag_store.courses_for_job, req.job_id)
+    return JSONResponse(
+        content={
+            "indexed": indexed,
+            "course": course,
+            "job_courses": job_courses,
+        }
+    )
+
+
+@app.delete("/api/courses/{course_id}/documents/{job_id}")
+async def remove_document_from_course(course_id: str, job_id: str) -> JSONResponse:
+    removed = await asyncio.to_thread(rag_store.remove_job_from_course, course_id, job_id)
+    if not removed:
+        raise HTTPException(status_code=404, detail="Document not found in course.")
+    course = await asyncio.to_thread(rag_store.get_course, course_id)
+    job_courses = await asyncio.to_thread(rag_store.courses_for_job, job_id)
+    return JSONResponse(
+        content={
+            "removed": True,
+            "course": course,
+            "job_courses": job_courses,
+        }
+    )
+
+
+@app.post("/api/courses/{course_id}/search")
+async def search_course(course_id: str, req: SearchCourseRequest) -> JSONResponse:
+    course = await asyncio.to_thread(rag_store.get_course, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found.")
+    results = await asyncio.to_thread(
+        rag_store.search_course,
+        course_id,
+        req.query,
+        top_k=max(1, min(20, req.top_k)),
+        job_ids=req.job_ids,
+    )
+    return JSONResponse(content={"results": results})
+
+
+@app.post("/api/courses/{course_id}/ask")
+async def ask_course(course_id: str, req: AskCourseRequest) -> JSONResponse:
+    if (service.hardware.get("ram_gb") or 16) <= 10:
+        await asyncio.to_thread(service.unload_models)
+    try:
+        result = await asyncio.to_thread(
+            rag_store.ask_course,
+            course_id=course_id,
+            question=req.question,
+            model=req.model,
+            top_k=max(1, min(12, req.top_k)),
+            job_ids=req.job_ids,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return JSONResponse(content=result)

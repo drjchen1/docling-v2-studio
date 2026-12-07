@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Docling v2 Studio — Document Conversion Workbench</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d4ed8'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='system-ui,sans-serif' font-weight='700' font-size='28'%3ED2%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/styles.css?v=11">
+  <link rel="stylesheet" href="/static/styles.css?v=12">
   <script>
     window.MathJax = {
       tex: {
@@ -172,6 +172,7 @@
             <button type="button" id="scope-all-btn" class="btn btn-ghost btn-sm" aria-pressed="true">Full doc</button>
           </div>
           <button type="button" id="reconvert-btn" class="btn btn-secondary btn-sm" hidden>Re-run pipeline</button>
+          <button type="button" id="add-to-course-btn" class="btn btn-secondary btn-sm" disabled>+ Add to Course</button>
           <button type="button" id="copy-lms-btn" class="btn btn-secondary btn-sm" disabled>Copy for LMS</button>
           <button type="button" id="copy-active-btn" class="btn btn-ghost btn-sm" disabled>Copy</button>
         </div>
@@ -205,6 +206,7 @@
         >
           <button type="button" role="tab" id="tab-rendered" aria-selected="true" focusgroupstart>Rendered (MathJax)</button>
           <button type="button" role="tab" id="tab-editor" aria-selected="false">Ground Truth Editor</button>
+          <button type="button" role="tab" id="tab-courses" aria-selected="false">Course Hub <span id="courses-tab-count" class="pill">0</span></button>
           <button type="button" role="tab" id="tab-native" aria-selected="false">Docling HTML (MathML)</button>
           <button type="button" role="tab" id="tab-markdown" aria-selected="false">Markdown</button>
           <button type="button" role="tab" id="tab-latex" aria-selected="false">LaTeX (.tex)</button>
@@ -281,6 +283,94 @@
                 </div>
                 <div id="gt-save-status" class="gt-save-status" hidden></div>
                 <div id="gt-blocks-list" class="gt-blocks-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" id="panel-courses" aria-labelledby="tab-courses" hidden="until-found">
+            <div class="tabpanel-inner">
+              <div class="course-hub">
+                <div class="course-bar">
+                  <div class="course-bar-main">
+                    <div class="control-group course-select-group">
+                      <label for="course-hub-select">Course</label>
+                      <select id="course-hub-select" name="course_id"></select>
+                    </div>
+                    <div class="course-bar-actions">
+                      <button type="button" id="hub-new-course-btn" class="btn btn-secondary btn-sm">+ New Course</button>
+                      <button type="button" id="hub-add-current-btn" class="btn btn-secondary btn-sm" hidden>+ Index Current Doc</button>
+                      <button type="button" id="hub-delete-course-btn" class="btn btn-ghost btn-sm" hidden>Delete Course</button>
+                    </div>
+                  </div>
+
+                  <form id="hub-create-form" class="course-inline-create" method="post" aria-labelledby="hub-create-heading" hidden>
+                    <h3 id="hub-create-heading" class="subheading">Create Course Collection</h3>
+                    <div class="course-inline-fields">
+                      <div class="editor-field editor-field-grow">
+                        <label for="hub-new-name">Course name <span aria-hidden="true">*</span></label>
+                        <input id="hub-new-name" name="name" type="text" required placeholder="e.g. Differential Equations &amp; Linear Algebra">
+                      </div>
+                      <div class="editor-field">
+                        <label for="hub-new-code">Code (optional)</label>
+                        <input id="hub-new-code" name="code" type="text" placeholder="e.g. MATH 240" autocorrect="off" spellcheck="false">
+                      </div>
+                      <div class="course-inline-btns">
+                        <button type="submit" class="btn btn-primary btn-sm">Create</button>
+                        <button type="button" id="hub-cancel-create-btn" class="btn btn-ghost btn-sm">Cancel</button>
+                      </div>
+                    </div>
+                  </form>
+                </div>
+
+                <div id="course-hub-empty" class="output-placeholder">
+                  <h3>Build an Opt-in STEM Course Knowledge Base</h3>
+                  <p>
+                    Create a course collection (e.g. <strong>Calculus II</strong> or <strong>Linear Algebra</strong>), convert lecture scans or PDFs, and click <strong>+ Add to Course</strong> to index equations, prose, tables, and figures with bounding-box citations.
+                  </p>
+                </div>
+
+                <div id="course-hub-workspace" class="course-hub-workspace" hidden>
+                  <details id="course-docs-details" class="course-docs-details" open>
+                    <summary id="course-docs-summary">Indexed Course Documents (0)</summary>
+                    <p class="field-hint course-docs-hint">Checked lectures are searched during Q&amp;A. Any edits made in Ground Truth Editor re-sync automatically.</p>
+                    <div id="course-docs-list" class="course-docs-list"></div>
+                  </details>
+
+                  <section class="course-qa-section" aria-labelledby="course-qa-heading">
+                    <div class="course-qa-head">
+                      <h3 id="course-qa-heading" class="subheading">Ask Course Notes (Cited Q&amp;A)</h3>
+                      <div class="control-group">
+                        <label for="course-qa-model">Model</label>
+                        <select id="course-qa-model" class="select-sm"></select>
+                      </div>
+                    </div>
+
+                    <form id="course-qa-form" class="course-qa-form" method="post" aria-labelledby="course-qa-heading">
+                      <label for="course-qa-input" class="visually-hidden">Question across indexed course documents</label>
+                      <textarea
+                        id="course-qa-input"
+                        name="question"
+                        class="course-qa-textarea"
+                        rows="2"
+                        required
+                        placeholder="Ask about a theorem, derivation, matrix, or graph in this course (Enter to ask, Shift+Enter for newline)…"
+                      ></textarea>
+                      <div class="course-qa-actions">
+                        <div class="course-prompt-chips" role="group" aria-label="Starter questions">
+                          <button type="button" class="btn btn-ghost btn-sm" data-qa-prompt="Summarize the main theorems, definitions, and assumptions in these notes.">Key theorems</button>
+                          <button type="button" class="btn btn-ghost btn-sm" data-qa-prompt="List every key formula and explain each symbol's meaning.">Formula list</button>
+                          <button type="button" class="btn btn-ghost btn-sm" data-qa-prompt="Walk step-by-step through the worked examples and graphs in these notes.">Worked examples</button>
+                        </div>
+                        <div class="course-qa-submit-group">
+                          <button type="button" id="course-qa-clear-btn" class="btn btn-ghost btn-sm" hidden>Clear chat</button>
+                          <button type="submit" id="course-qa-submit-btn" class="btn btn-primary btn-sm">Ask Course</button>
+                        </div>
+                      </div>
+                    </form>
+
+                    <div id="course-qa-thread" class="course-qa-thread"></div>
+                  </section>
+                </div>
               </div>
             </div>
           </div>
@@ -538,8 +628,53 @@
     </div>
   </dialog>
 
+  <!-- Native Modal Dialog: Add Converted Document to Course -->
+  <dialog id="course-assign-dialog" aria-labelledby="course-assign-title" closedby="any">
+    <div class="dialog-head">
+      <h1 id="course-assign-title">Add Document to Course</h1>
+      <button type="button" class="btn btn-ghost btn-sm" data-close-dialog="course-assign-dialog" aria-label="Close course dialog">Close</button>
+    </div>
+
+    <form id="course-assign-form" method="post">
+      <div class="dialog-body">
+        <p class="muted">
+          Opt-in indexing splits this document along headings, formulas, tables, and figures while preserving scan bounding boxes for one-click citation lookup.
+        </p>
+
+        <div id="assign-current-memberships" class="assign-memberships" hidden></div>
+
+        <div class="field">
+          <label for="assign-doc-title">Lecture / document title <span aria-hidden="true">*</span></label>
+          <input id="assign-doc-title" name="title" type="text" required placeholder="e.g. Lecture 4 — Fundamental Theorem of Calculus">
+        </div>
+
+        <div class="field">
+          <label for="assign-course-select">Course collection</label>
+          <select id="assign-course-select" name="course_id"></select>
+        </div>
+
+        <fieldset id="assign-new-course-fieldset" class="fieldset" hidden>
+          <legend>New Course Details</legend>
+          <div class="field">
+            <label for="assign-new-course-name">Course name <span aria-hidden="true">*</span></label>
+            <input id="assign-new-course-name" name="new_course_name" type="text" placeholder="e.g. Calculus II">
+          </div>
+          <div class="field">
+            <label for="assign-new-course-code">Course code (optional)</label>
+            <input id="assign-new-course-code" name="new_course_code" type="text" placeholder="e.g. MATH 152" autocorrect="off" spellcheck="false">
+          </div>
+        </fieldset>
+      </div>
+
+      <div class="dialog-foot">
+        <button type="button" class="btn btn-secondary" data-close-dialog="course-assign-dialog">Cancel</button>
+        <button type="submit" id="assign-submit-btn" class="btn btn-primary" autofocus>Index into Course</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="status-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
 
-  <script type="module" src="/static/app.js?v=11"></script>
+  <script type="module" src="/static/app.js?v=12"></script>
 </body>
 </html>

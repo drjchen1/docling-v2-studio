@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from fastapi.testclient import TestClient
 
@@ -749,6 +752,160 @@ def test_apply_blocks_syncs_views_and_exports_while_preserving_raw_baseline() ->
             app_module.dataset_store = orig_store
 
 
+def test_course_rag_indexing_hybrid_search_and_cited_qa() -> None:
+    """Verify Course CRUD, opt-in AST+figure indexing, auto-reindex on edits, hybrid search, and cited Q&A."""
+    import io
+    import json as _json
+    from unittest.mock import patch
+
+    from backend import rag_store as rag_module
+    from backend.rag_store import CourseRagStore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        orig_service = app_module.service
+        orig_rag = app_module.rag_store
+        try:
+            app_module.service = orig_service.__class__(data_dir=tmp_path / "data")
+            app_module.rag_store = CourseRagStore(db_path=tmp_path / "data" / "library.sqlite")
+            client = TestClient(app_module.app)
+
+            info = client.get("/api/info").json()
+            assert "rag_models" in info
+
+            # 1. Create a course collection
+            c_res = client.post(
+                "/api/courses",
+                json={"name": "Differential Equations", "code": "MATH 240"},
+            )
+            assert c_res.status_code == 200, c_res.text
+            course = c_res.json()
+            course_id = course["course_id"]
+
+            # 2. Convert two STEM lecture notes (opt-in: not in course until added)
+            lec1_html = (
+                b"<!DOCTYPE html><html><body>"
+                b"<h1>Lecture 1: Saddle Equilibrium</h1>"
+                b"<p>For eigenvalues \\lambda_1 = 2 and \\lambda_2 = -1, the origin is a saddle point "
+                b"with unstable manifold y = x.</p>"
+                b"</body></html>"
+            )
+            lec2_html = (
+                b"<!DOCTYPE html><html><body>"
+                b"<h1>Lecture 2: Laplace Transform Table</h1>"
+                b"<p>The Laplace transform converts linear ODEs into algebraic equations in s.</p>"
+                b"<table><thead><tr><th>f(t)</th><th>F(s)</th></tr></thead>"
+                b"<tbody><tr><td>e^{at}</td><td>1 / (s - a)</td></tr></tbody></table>"
+                b"</body></html>"
+            )
+            job1 = client.post(
+                "/api/convert",
+                files={"file": ("lec01_saddle.html", lec1_html, "text/html")},
+                data={"pipeline": "standard"},
+            ).json()
+            job2 = client.post(
+                "/api/convert",
+                files={"file": ("lec02_laplace.html", lec2_html, "text/html")},
+                data={"pipeline": "standard"},
+            ).json()
+            assert job1["courses"] == []
+
+            # 3. Opt-in index both lectures into MATH 240
+            idx1 = client.post(
+                f"/api/courses/{course_id}/documents",
+                json={"job_id": job1["job_id"], "title": "Lecture 1 — Saddle Systems", "use_embeddings": False},
+            )
+            assert idx1.status_code == 200, idx1.text
+            assert idx1.json()["indexed"]["chunk_count"] >= 1
+            assert len(idx1.json()["job_courses"]) == 1
+
+            idx2 = client.post(
+                f"/api/courses/{course_id}/documents",
+                json={"job_id": job2["job_id"], "title": "Lecture 2 — Laplace Transforms", "use_embeddings": False},
+            )
+            assert idx2.status_code == 200, idx2.text
+            assert idx2.json()["course"]["doc_count"] == 2
+
+            # 4. Hybrid FTS5 + math token search ranks Laplace table for '1 / (s - a)'
+            s_res = client.post(
+                f"/api/courses/{course_id}/search",
+                json={"query": "Laplace transform e^{at} 1 / (s - a)", "top_k": 4},
+            )
+            assert s_res.status_code == 200
+            hits = s_res.json()["results"]
+            assert hits and hits[0]["job_id"] == job2["job_id"], hits
+
+            # 5. Ground Truth Editor edit on Lecture 1 auto-reindexes Course Hub immediately
+            blocks1 = client.get(f"/api/jobs/{job1['job_id']}/blocks").json()["blocks"]
+            for b in blocks1:
+                b["text"] = b["text"].replace("unstable manifold y = x", "spiraling Poincaré separatrix y = 3x")
+            upd = client.post(
+                f"/api/jobs/{job1['job_id']}/apply-blocks",
+                json={"blocks": blocks1},
+            )
+            assert upd.status_code == 200
+            assert len(upd.json()["courses"]) == 1
+
+            s_updated = client.post(
+                f"/api/courses/{course_id}/search",
+                json={"query": "Poincaré separatrix", "top_k": 3},
+            ).json()["results"]
+            assert s_updated and "separatrix" in s_updated[0]["content"], s_updated
+
+            # 6. Cited Q&A formats inline [1] citation pills & preserves LaTeX subscripts for MathJax
+            fake_ollama_resp = _json.dumps(
+                {
+                    "message": {
+                        "content": (
+                            "From the phase-plane lecture [1], the separatrix is $y_1 = 3x_1$, "
+                            "and the exponential transform satisfies:\n\n"
+                            "$$F_1(s) = \\frac{1}{s - a}$$ [2]"
+                        )
+                    }
+                }
+            ).encode("utf-8")
+
+            class _FakeHttpResp:
+                def __enter__(self):
+                    return io.BytesIO(fake_ollama_resp)
+
+                def __exit__(self, *args):
+                    return False
+
+            with (
+                patch.object(
+                    rag_module,
+                    "detect_local_rag_models",
+                    return_value={"chat_models": [{"id": "qwen3.5:4b-mlx", "name": "qwen3.5:4b-mlx", "size_gb": 3.7}], "embed_models": []},
+                ),
+                patch.object(rag_module._LOCAL_OPENER, "open", return_value=_FakeHttpResp()),
+            ):
+                qa_res = client.post(
+                    f"/api/courses/{course_id}/ask",
+                    json={"question": "What is the separatrix and Laplace transform?", "model": "auto"},
+                )
+            assert qa_res.status_code == 200, qa_res.text
+            qa = qa_res.json()
+            assert qa["model_used"] == "qwen3.5:4b-mlx"
+            assert 'class="cite-pill"' in qa["answer_html"], qa["answer_html"]
+            assert 'data-cite="1"' in qa["answer_html"]
+            # Subscripts y_1 and x_1 must NOT be mangled into <em> tags by Markdown
+            assert r"\(y_1 = 3x_1\)" in qa["answer_html"], qa["answer_html"]
+            assert r"\frac{1}{s - a}" in qa["answer_html"], qa["answer_html"]
+
+            # 7. Removing a document and deleting the course clean up cleanly
+            rm_res = client.delete(f"/api/courses/{course_id}/documents/{job2['job_id']}")
+            assert rm_res.status_code == 200
+            assert rm_res.json()["course"]["doc_count"] == 1
+
+            del_res = client.delete(f"/api/courses/{course_id}")
+            assert del_res.status_code == 200
+            assert client.get(f"/api/courses/{course_id}").status_code == 404
+        finally:
+            app_module.service = orig_service
+            app_module.rag_store = orig_rag
+
+
 if __name__ == "__main__":
     test_parse_page_range()
     print("PASS: test_parse_page_range")
@@ -762,6 +919,8 @@ if __name__ == "__main__":
     print("PASS: test_hybrid_crop_specialist_detection_cropping_and_routes")
     test_apply_blocks_syncs_views_and_exports_while_preserving_raw_baseline()
     print("PASS: test_apply_blocks_syncs_views_and_exports_while_preserving_raw_baseline")
+    test_course_rag_indexing_hybrid_search_and_cited_qa()
+    print("PASS: test_course_rag_indexing_hybrid_search_and_cited_qa")
     test_wcag_api_routes_and_picture_ground_truth_persistence()
     print("PASS: test_wcag_api_routes_and_picture_ground_truth_persistence")
     test_sanitize_doclang_xml_repairs_latex_and_unclosed_tags()

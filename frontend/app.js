@@ -16,6 +16,12 @@ const state = {
   currentPageIndex: 0,
   scope: 'all', // 'all' | 'page'
   activeTab: 'tab-rendered',
+  courses: [],
+  activeCourseId: null,
+  activeCourseDetail: null,
+  courseScopedJobs: new Map(), // courseId -> Set<jobId> (unchecked docs excluded)
+  courseThreads: new Map(), // courseId -> Array<qaTurn>
+  activeCitationOverlay: null, // { jobId, pageNo, bbox, refs, label, preview }
   busy: false,
   timerHandle: null,
   timerStart: 0,
@@ -74,6 +80,7 @@ const el = {
   scopePageBtn: document.getElementById('scope-page-btn'),
   scopeAllBtn: document.getElementById('scope-all-btn'),
   reconvertBtn: document.getElementById('reconvert-btn'),
+  addToCourseBtn: document.getElementById('add-to-course-btn'),
   copyLmsBtn: document.getElementById('copy-lms-btn'),
   copyActiveBtn: document.getElementById('copy-active-btn'),
 
@@ -160,20 +167,51 @@ const el = {
   gtSaveStatus: document.getElementById('gt-save-status'),
   gtBlocksList: document.getElementById('gt-blocks-list'),
 
+  coursesTabCount: document.getElementById('courses-tab-count'),
+  courseHubSelect: document.getElementById('course-hub-select'),
+  hubNewCourseBtn: document.getElementById('hub-new-course-btn'),
+  hubAddCurrentBtn: document.getElementById('hub-add-current-btn'),
+  hubDeleteCourseBtn: document.getElementById('hub-delete-course-btn'),
+  hubCreateForm: document.getElementById('hub-create-form'),
+  hubNewName: document.getElementById('hub-new-name'),
+  hubNewCode: document.getElementById('hub-new-code'),
+  hubCancelCreateBtn: document.getElementById('hub-cancel-create-btn'),
+  courseHubEmpty: document.getElementById('course-hub-empty'),
+  courseHubWorkspace: document.getElementById('course-hub-workspace'),
+  courseDocsDetails: document.getElementById('course-docs-details'),
+  courseDocsSummary: document.getElementById('course-docs-summary'),
+  courseDocsList: document.getElementById('course-docs-list'),
+  courseQaModel: document.getElementById('course-qa-model'),
+  courseQaForm: document.getElementById('course-qa-form'),
+  courseQaInput: document.getElementById('course-qa-input'),
+  courseQaClearBtn: document.getElementById('course-qa-clear-btn'),
+  courseQaSubmitBtn: document.getElementById('course-qa-submit-btn'),
+  courseQaThread: document.getElementById('course-qa-thread'),
+
+  courseAssignDialog: document.getElementById('course-assign-dialog'),
+  courseAssignForm: document.getElementById('course-assign-form'),
+  assignCurrentMemberships: document.getElementById('assign-current-memberships'),
+  assignDocTitle: document.getElementById('assign-doc-title'),
+  assignCourseSelect: document.getElementById('assign-course-select'),
+  assignNewCourseFieldset: document.getElementById('assign-new-course-fieldset'),
+  assignNewCourseName: document.getElementById('assign-new-course-name'),
+  assignNewCourseCode: document.getElementById('assign-new-course-code'),
+  assignSubmitBtn: document.getElementById('assign-submit-btn'),
+
   announcer: document.getElementById('status-announcer'),
 };
 
 const SAFE_HTML_TAGS = new Set([
   'ARTICLE', 'SECTION', 'DIV', 'P', 'SPAN', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
   'UL', 'OL', 'LI', 'TABLE', 'CAPTION', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TH', 'TD',
-  'PRE', 'CODE', 'FIGURE', 'FIGCAPTION', 'IMG', 'DETAILS', 'SUMMARY',
-  'STRONG', 'EM', 'B', 'I', 'SUB', 'SUP', 'BR',
+  'PRE', 'CODE', 'FIGURE', 'FIGCAPTION', 'IMG', 'DETAILS', 'SUMMARY', 'BLOCKQUOTE', 'HR',
+  'STRONG', 'EM', 'B', 'I', 'SUB', 'SUP', 'BR', 'BUTTON',
 ]);
 
 const SAFE_HTML_ATTRS = new Set([
   'id', 'class', 'scope', 'rowspan', 'colspan', 'src', 'alt', 'width', 'height', 'loading',
-  'tabindex', 'role', 'aria-label', 'aria-labelledby', 'open',
-  'data-page', 'data-label', 'data-ref',
+  'tabindex', 'role', 'aria-label', 'aria-labelledby', 'open', 'type',
+  'data-page', 'data-label', 'data-ref', 'data-cite',
 ]);
 
 /**
@@ -216,6 +254,9 @@ function safeSetDocumentHTML(target, htmlString) {
         if (!(val.startsWith('/api/jobs/') || val.startsWith('data:image/'))) {
           continue;
         }
+      }
+      if (name === 'type' && attr.value.trim().toLowerCase() !== 'button') {
+        continue;
       }
       clean.setAttribute(name, attr.value);
     }
@@ -393,6 +434,7 @@ async function loadRuntimeInfo() {
       el.pipelineSelect.value = prevPipe;
     }
     populateVisionModelSelects(vms);
+    populateRagModelSelect(info.rag_models?.chat_models || []);
     updatePipelineOptionsVisibility();
   } catch (err) {
     el.runtimeMeta.textContent = 'Backend unreachable';
@@ -428,6 +470,33 @@ function populateVisionModelSelects(visionModels) {
       ctxOpt.textContent = 'Unavailable (No local Ollama VLM found)';
       sel.appendChild(ctxOpt);
     }
+  }
+}
+
+function populateRagModelSelect(chatModels) {
+  if (!el.courseQaModel) return;
+  const prev = el.courseQaModel.value;
+  el.courseQaModel.replaceChildren();
+  if (chatModels.length > 0) {
+    const autoOpt = document.createElement('option');
+    autoOpt.value = 'auto';
+    autoOpt.textContent = `Auto (${chatModels[0].name})`;
+    el.courseQaModel.appendChild(autoOpt);
+    for (const m of chatModels) {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      const sizeStr = m.size_gb ? ` · ${m.size_gb} GB` : '';
+      opt.textContent = `${m.name}${sizeStr}`;
+      el.courseQaModel.appendChild(opt);
+    }
+    if (prev && Array.from(el.courseQaModel.options).some((o) => o.value === prev)) {
+      el.courseQaModel.value = prev;
+    }
+  } else {
+    const fallbackOpt = document.createElement('option');
+    fallbackOpt.value = 'auto';
+    fallbackOpt.textContent = 'Retrieval Excerpts Only (No Ollama LLM)';
+    el.courseQaModel.appendChild(fallbackOpt);
   }
 }
 
@@ -566,9 +635,39 @@ function boxColorVar(category) {
   return `var(--box-${category})`;
 }
 
+function updateAddToCourseButton() {
+  if (!el.addToCourseBtn) return;
+  const job = state.job;
+  if (!job) {
+    el.addToCourseBtn.disabled = true;
+    delete el.addToCourseBtn.dataset.indexed;
+    el.addToCourseBtn.textContent = '+ Add to Course';
+    if (el.hubAddCurrentBtn) el.hubAddCurrentBtn.hidden = true;
+    return;
+  }
+  el.addToCourseBtn.disabled = false;
+  const memberships = job.courses || [];
+  if (memberships.length > 0) {
+    el.addToCourseBtn.dataset.indexed = 'true';
+    el.addToCourseBtn.textContent = `✓ In ${memberships.length} Course${memberships.length === 1 ? '' : 's'}`;
+  } else {
+    delete el.addToCourseBtn.dataset.indexed;
+    el.addToCourseBtn.textContent = '+ Add to Course';
+  }
+  if (el.hubAddCurrentBtn) {
+    const alreadyInActive = state.activeCourseId
+      && memberships.some((m) => m.course_id === state.activeCourseId);
+    el.hubAddCurrentBtn.hidden = !state.activeCourseId;
+    el.hubAddCurrentBtn.textContent = alreadyInActive ? '↻ Re-index Current Doc' : '+ Index Current Doc';
+  }
+}
+
 function loadJobIntoView(job) {
   state.job = job;
   state.currentPageIndex = 0;
+  if (state.activeCitationOverlay?.jobId !== job.job_id) {
+    state.activeCitationOverlay = null;
+  }
   if (!(state.info?.vision_models || []).length) {
     refreshVisionModelsIfEmpty().then(() => {
       if (state.job === job) {
@@ -591,6 +690,7 @@ function loadJobIntoView(job) {
   el.copyActiveBtn.disabled = false;
   el.reconvertBtn.hidden = false;
   el.convertBtn.disabled = false;
+  updateAddToCourseButton();
 
   el.emptyDropState.hidden = true;
   el.stagedFileState.hidden = true;
@@ -614,6 +714,7 @@ function loadJobIntoView(job) {
   renderOutputs();
   renderStatsAndFigures();
   loadJobBlocksForEditor(job);
+  renderCourseDocsList();
 }
 
 function focusReferenceInWorkspace(ref, pageNo) {
@@ -887,6 +988,37 @@ function renderBoundingBoxes(page) {
     rect.addEventListener('click', highlight);
     svg.appendChild(rect);
   }
+
+  // Render active Course Hub citation highlight if targeting this job & page
+  const citeOv = state.activeCitationOverlay;
+  if (citeOv && citeOv.jobId === state.job.job_id && citeOv.pageNo === page.page_no) {
+    const refSet = new Set(citeOv.refs || []);
+    const allRects = Array.from(svg.querySelectorAll('.bbox-rect'));
+    pageElements.forEach((item, idx) => {
+      if (item.self_ref && refSet.has(item.self_ref) && allRects[idx]) {
+        allRects[idx].classList.add('is-active');
+      }
+    });
+    if (citeOv.bbox) {
+      const { x0, y0, x1, y1 } = citeOv.bbox;
+      const pad = 6;
+      const rx = Math.max(0, x0 * 1000 - pad);
+      const ry = Math.max(0, y0 * 1000 - pad);
+      const rw = Math.min(1000 - rx, Math.max(8, (x1 - x0) * 1000 + pad * 2));
+      const rh = Math.min(1000 - ry, Math.max(8, (y1 - y0) * 1000 + pad * 2));
+      const citeRect = document.createElementNS(NS, 'rect');
+      citeRect.setAttribute('x', String(rx));
+      citeRect.setAttribute('y', String(ry));
+      citeRect.setAttribute('width', String(rw));
+      citeRect.setAttribute('height', String(rh));
+      citeRect.setAttribute('rx', '6');
+      citeRect.setAttribute('class', 'bbox-cite-highlight');
+      svg.appendChild(citeRect);
+    }
+    el.bboxLabelBadge.textContent = citeOv.label || 'Source';
+    el.bboxTextPreview.textContent = citeOv.preview || '';
+    el.bboxInspector.hidden = false;
+  }
 }
 
 async function renderOutputs() {
@@ -1121,6 +1253,7 @@ async function refreshHistory() {
       delBtn.addEventListener('click', async () => {
         await fetch(`/api/jobs/${encodeURIComponent(item.job_id)}`, { method: 'DELETE' });
         refreshHistory();
+        refreshCourses();
       });
 
       actions.append(openBtn, delBtn);
@@ -1497,11 +1630,15 @@ function markBlocksDirty() {
 function updateJobOutputsInPlace(updatedJob) {
   if (!updatedJob) return;
   state.job = updatedJob;
+  updateAddToCourseButton();
   el.exportSummary.textContent = `${updatedJob.filename} · ${updatedJob.pipeline_name} · ${updatedJob.page_count} page(s) · ${updatedJob.figures.length} figure(s)`;
   renderCurrentPage();
   renderWcagAudit();
   renderOutputs();
   renderStatsAndFigures();
+  if ((updatedJob.courses || []).length > 0) {
+    refreshCourses({ keepSelection: true });
+  }
 }
 
 async function syncEditedBlocksToJob({ resetToRaw = false, silent = false } = {}) {
@@ -1999,6 +2136,562 @@ async function saveGroundTruth() {
   }
 }
 
+/* ---------------- Course Collections, Opt-in Indexing & Cited Q&A ---------------- */
+function defaultLectureTitleForJob(job) {
+  if (!job?.filename) return 'Lecture Notes';
+  return job.filename.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || job.filename;
+}
+
+async function refreshCourses({ keepSelection = true, selectCourseId = null } = {}) {
+  try {
+    const res = await fetch('/api/courses');
+    if (!res.ok) return;
+    const data = await res.json();
+    state.courses = data.courses || [];
+    if (el.coursesTabCount) {
+      el.coursesTabCount.textContent = String(state.courses.length);
+    }
+
+    if (selectCourseId) {
+      state.activeCourseId = selectCourseId;
+    } else if (!keepSelection || !state.courses.some((c) => c.course_id === state.activeCourseId)) {
+      state.activeCourseId = state.courses[0]?.course_id || null;
+    }
+
+    renderCourseHubHeader();
+    if (state.activeCourseId) {
+      await loadActiveCourseDetail(state.activeCourseId);
+    } else {
+      state.activeCourseDetail = null;
+      renderCourseWorkspace();
+    }
+    updateAddToCourseButton();
+  } catch {
+    // Non-fatal
+  }
+}
+
+function renderCourseHubHeader() {
+  if (!el.courseHubSelect) return;
+  el.courseHubSelect.replaceChildren();
+  if (!state.courses.length) {
+    const emptyOpt = document.createElement('option');
+    emptyOpt.value = '';
+    emptyOpt.textContent = 'No courses created yet';
+    el.courseHubSelect.appendChild(emptyOpt);
+    el.courseHubSelect.disabled = true;
+    if (el.hubDeleteCourseBtn) el.hubDeleteCourseBtn.hidden = true;
+    return;
+  }
+
+  el.courseHubSelect.disabled = false;
+  for (const c of state.courses) {
+    const opt = document.createElement('option');
+    opt.value = c.course_id;
+    const codePrefix = c.code ? `${c.code} · ` : '';
+    opt.textContent = `${codePrefix}${c.name} (${c.doc_count} doc${c.doc_count === 1 ? '' : 's'})`;
+    el.courseHubSelect.appendChild(opt);
+  }
+  if (state.activeCourseId) {
+    el.courseHubSelect.value = state.activeCourseId;
+  }
+  if (el.hubDeleteCourseBtn) {
+    el.hubDeleteCourseBtn.hidden = !state.activeCourseId;
+  }
+}
+
+async function loadActiveCourseDetail(courseId) {
+  if (!courseId) {
+    state.activeCourseDetail = null;
+    renderCourseWorkspace();
+    return;
+  }
+  try {
+    const res = await fetch(`/api/courses/${encodeURIComponent(courseId)}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const detail = await res.json();
+    state.activeCourseDetail = detail;
+    if (!state.courseScopedJobs.has(courseId)) {
+      state.courseScopedJobs.set(courseId, new Set());
+    }
+    renderCourseWorkspace();
+  } catch (err) {
+    showError(`Could not load course details: ${err.message}`);
+  }
+}
+
+function renderCourseWorkspace() {
+  const detail = state.activeCourseDetail;
+  if (!detail) {
+    if (el.courseHubEmpty) el.courseHubEmpty.hidden = false;
+    if (el.courseHubWorkspace) el.courseHubWorkspace.hidden = true;
+    return;
+  }
+  if (el.courseHubEmpty) el.courseHubEmpty.hidden = true;
+  if (el.courseHubWorkspace) el.courseHubWorkspace.hidden = false;
+
+  renderCourseDocsList();
+  renderCourseQaThread();
+}
+
+function renderCourseDocsList() {
+  const detail = state.activeCourseDetail;
+  if (!detail || !el.courseDocsList || !el.courseDocsSummary) return;
+
+  const docs = detail.documents || [];
+  const totalChunks = detail.total_chunks || 0;
+  el.courseDocsSummary.textContent = `Indexed Course Documents (${docs.length} · ${totalChunks} chunks)`;
+  el.courseDocsList.replaceChildren();
+
+  if (!docs.length) {
+    const p = document.createElement('p');
+    p.className = 'muted';
+    p.textContent = state.job
+      ? 'No documents indexed in this course yet. Click "+ Index Current Doc" above or "+ Add to Course" in the toolbar.'
+      : 'No documents indexed in this course yet. Convert a lecture scan or PDF, then click "+ Add to Course".';
+    el.courseDocsList.appendChild(p);
+    return;
+  }
+
+  const excluded = state.courseScopedJobs.get(detail.course_id) || new Set();
+
+  for (const doc of docs) {
+    const row = document.createElement('div');
+    row.className = 'course-doc-row';
+    if (state.job?.job_id === doc.job_id) {
+      row.classList.add('is-active-job');
+    }
+
+    const checkId = `course-doc-chk-${detail.course_id}-${doc.job_id}`;
+    const labelWrap = document.createElement('label');
+    labelWrap.className = 'course-doc-check';
+    labelWrap.htmlFor = checkId;
+
+    const chk = document.createElement('input');
+    chk.type = 'checkbox';
+    chk.id = checkId;
+    chk.checked = !excluded.has(doc.job_id);
+    chk.addEventListener('change', () => {
+      if (chk.checked) excluded.delete(doc.job_id);
+      else excluded.add(doc.job_id);
+    });
+
+    const info = document.createElement('div');
+    info.className = 'course-doc-info';
+    const title = document.createElement('div');
+    title.className = 'course-doc-title';
+    title.textContent = doc.title;
+    const meta = document.createElement('div');
+    meta.className = 'course-doc-meta';
+    const vecLabel = doc.has_embeddings ? ' · Hybrid + Vectors' : ' · FTS5 + Math';
+    meta.textContent = `${doc.filename} · ${doc.page_count}p · ${doc.chunk_count} chunks${vecLabel}`;
+    info.append(title, meta);
+    labelWrap.append(chk, info);
+
+    const actions = document.createElement('div');
+    actions.className = 'course-doc-actions';
+
+    const viewBtn = document.createElement('button');
+    viewBtn.type = 'button';
+    viewBtn.className = 'btn btn-secondary btn-sm';
+    viewBtn.textContent = state.job?.job_id === doc.job_id ? 'Viewing' : 'Open Scan';
+    viewBtn.addEventListener('click', async () => {
+      await ensureJobLoadedInLeftPane(doc.job_id);
+    });
+
+    const rmBtn = document.createElement('button');
+    rmBtn.type = 'button';
+    rmBtn.className = 'btn btn-ghost btn-sm';
+    rmBtn.textContent = 'Remove';
+    rmBtn.setAttribute('aria-label', `Remove ${doc.title} from ${detail.name}`);
+    rmBtn.addEventListener('click', async () => {
+      await removeDocumentFromCourse(detail.course_id, doc.job_id, doc.title);
+    });
+
+    actions.append(viewBtn, rmBtn);
+    row.append(labelWrap, actions);
+    el.courseDocsList.appendChild(row);
+  }
+}
+
+async function openCourseAssignDialog() {
+  if (!state.job || !el.courseAssignDialog) return;
+  if (state.blocksDirty) {
+    await syncEditedBlocksToJob({ silent: true });
+  }
+  await refreshCourses({ keepSelection: true });
+
+  el.assignDocTitle.value = defaultLectureTitleForJob(state.job);
+  renderAssignCurrentMemberships();
+
+  el.assignCourseSelect.replaceChildren();
+  for (const c of state.courses) {
+    const opt = document.createElement('option');
+    opt.value = c.course_id;
+    const codeStr = c.code ? `${c.code} · ` : '';
+    opt.textContent = `${codeStr}${c.name}`;
+    el.assignCourseSelect.appendChild(opt);
+  }
+  const newOpt = document.createElement('option');
+  newOpt.value = '__new__';
+  newOpt.textContent = '+ Create a new course collection…';
+  el.assignCourseSelect.appendChild(newOpt);
+
+  if (state.activeCourseId && state.courses.some((c) => c.course_id === state.activeCourseId)) {
+    el.assignCourseSelect.value = state.activeCourseId;
+  } else if (state.courses.length > 0) {
+    el.assignCourseSelect.value = state.courses[0].course_id;
+  } else {
+    el.assignCourseSelect.value = '__new__';
+  }
+  syncAssignCourseFieldset();
+  el.courseAssignDialog.showModal();
+}
+
+function renderAssignCurrentMemberships() {
+  if (!el.assignCurrentMemberships || !state.job) return;
+  const memberships = state.job.courses || [];
+  el.assignCurrentMemberships.replaceChildren();
+  if (!memberships.length) {
+    el.assignCurrentMemberships.hidden = true;
+    return;
+  }
+  el.assignCurrentMemberships.hidden = false;
+  for (const m of memberships) {
+    const row = document.createElement('div');
+    row.className = 'assign-membership-row';
+    const label = document.createElement('span');
+    const codeStr = m.code ? `${m.code} · ` : '';
+    label.textContent = `✓ Indexed in ${codeStr}${m.name} (${m.chunk_count} chunks)`;
+    const rmBtn = document.createElement('button');
+    rmBtn.type = 'button';
+    rmBtn.className = 'btn btn-ghost btn-sm';
+    rmBtn.textContent = 'Remove';
+    rmBtn.addEventListener('click', async () => {
+      await removeDocumentFromCourse(m.course_id, state.job.job_id, state.job.filename);
+      renderAssignCurrentMemberships();
+    });
+    row.append(label, rmBtn);
+    el.assignCurrentMemberships.appendChild(row);
+  }
+}
+
+function syncAssignCourseFieldset() {
+  const isNew = el.assignCourseSelect?.value === '__new__';
+  if (el.assignNewCourseFieldset) {
+    el.assignNewCourseFieldset.hidden = !isNew;
+  }
+  if (el.assignNewCourseName) {
+    el.assignNewCourseName.required = isNew;
+  }
+}
+
+async function handleAssignCourseSubmit(e) {
+  e.preventDefault();
+  if (!state.job) return;
+  clearError();
+
+  let targetCourseId = el.assignCourseSelect.value;
+  const docTitle = el.assignDocTitle.value.trim() || defaultLectureTitleForJob(state.job);
+
+  el.assignSubmitBtn.disabled = true;
+  el.assignSubmitBtn.textContent = 'Indexing…';
+  try {
+    if (targetCourseId === '__new__') {
+      const courseName = el.assignNewCourseName.value.trim();
+      const courseCode = el.assignNewCourseCode.value.trim();
+      if (!courseName) {
+        el.assignNewCourseName.focus();
+        throw new Error('Please enter a name for the new course.');
+      }
+      const createRes = await fetch('/api/courses', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: courseName, code: courseCode }),
+      });
+      const created = await createRes.json().catch(() => ({}));
+      if (!createRes.ok) throw new Error(created.detail || `HTTP ${createRes.status}`);
+      targetCourseId = created.course_id;
+      el.assignNewCourseName.value = '';
+      el.assignNewCourseCode.value = '';
+    }
+
+    const idxRes = await fetch(`/api/courses/${encodeURIComponent(targetCourseId)}/documents`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job_id: state.job.job_id, title: docTitle, use_embeddings: true }),
+    });
+    const idxData = await idxRes.json().catch(() => ({}));
+    if (!idxRes.ok) throw new Error(idxData.detail || `HTTP ${idxRes.status}`);
+
+    state.job.courses = idxData.job_courses || [];
+    updateAddToCourseButton();
+    await refreshCourses({ selectCourseId: targetCourseId });
+    el.courseAssignDialog.close();
+    document.getElementById('tab-courses')?.click();
+    announce(
+      `Indexed "${idxData.indexed?.title || docTitle}" (${idxData.indexed?.chunk_count ?? 0} chunks) into ${idxData.course?.name || 'course'}.`,
+    );
+  } catch (err) {
+    showError(err.message || 'Could not index document into course.');
+  } finally {
+    el.assignSubmitBtn.disabled = false;
+    el.assignSubmitBtn.textContent = 'Index into Course';
+  }
+}
+
+async function quickIndexCurrentDocIntoActiveCourse() {
+  if (!state.job || !state.activeCourseId) return;
+  clearError();
+  if (state.blocksDirty) {
+    await syncEditedBlocksToJob({ silent: true });
+  }
+  const docTitle = defaultLectureTitleForJob(state.job);
+  setBusy(true, `Indexing ${docTitle} into course…`);
+  try {
+    const res = await fetch(`/api/courses/${encodeURIComponent(state.activeCourseId)}/documents`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job_id: state.job.job_id, title: docTitle, use_embeddings: true }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    state.job.courses = data.job_courses || [];
+    await refreshCourses({ selectCourseId: state.activeCourseId });
+    announce(`Indexed ${docTitle} (${data.indexed?.chunk_count ?? 0} chunks).`);
+  } catch (err) {
+    showError(`Indexing failed: ${err.message}`);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function removeDocumentFromCourse(courseId, jobId, labelText = 'document') {
+  clearError();
+  try {
+    const res = await fetch(
+      `/api/courses/${encodeURIComponent(courseId)}/documents/${encodeURIComponent(jobId)}`,
+      { method: 'DELETE' },
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    if (state.job?.job_id === jobId) {
+      state.job.courses = data.job_courses || [];
+      updateAddToCourseButton();
+    }
+    await refreshCourses({ keepSelection: true });
+    announce(`Removed ${labelText} from course.`);
+  } catch (err) {
+    showError(`Could not remove document from course: ${err.message}`);
+  }
+}
+
+async function ensureJobLoadedInLeftPane(jobId) {
+  if (!jobId) return false;
+  if (state.job?.job_id === jobId) return true;
+  try {
+    const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const fullJob = await res.json();
+    loadJobIntoView(fullJob);
+    return true;
+  } catch (err) {
+    showError(`Could not load cited document scan: ${err.message}`);
+    return false;
+  }
+}
+
+async function jumpToCourseCitation(cite) {
+  if (!cite) return;
+  const ok = await ensureJobLoadedInLeftPane(cite.job_id);
+  if (!ok || !state.job) return;
+
+  el.overlayToggle.checked = true;
+  const pageIdx = state.job.pages.findIndex((p) => p.page_no === cite.page_no);
+  if (pageIdx >= 0) {
+    state.currentPageIndex = pageIdx;
+  }
+  state.activeCitationOverlay = {
+    jobId: cite.job_id,
+    pageNo: cite.page_no || 1,
+    bbox: cite.bbox || null,
+    refs: cite.refs || (cite.self_ref ? [cite.self_ref] : []),
+    label: `Source [${cite.cite_index}]`,
+    preview: `${cite.doc_title} · p.${cite.page_no}${cite.heading_path ? ` · ${cite.heading_path}` : ''}`,
+  };
+  renderCurrentPage();
+
+  // Scroll left pane smoothly toward the highlighted region
+  const citeRect = el.bboxOverlay.querySelector('.bbox-cite-highlight, .bbox-rect.is-active');
+  if (citeRect) {
+    citeRect.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+  }
+  announce(`Highlighted citation ${cite.cite_index} from ${cite.doc_title}, page ${cite.page_no}.`);
+}
+
+function getScopedCourseJobIds(courseId) {
+  const detail = state.activeCourseDetail;
+  if (!detail || detail.course_id !== courseId) return null;
+  const docs = detail.documents || [];
+  const excluded = state.courseScopedJobs.get(courseId);
+  if (!excluded || excluded.size === 0) return null;
+  return docs.map((d) => d.job_id).filter((id) => !excluded.has(id));
+}
+
+async function askActiveCourse(questionText) {
+  const courseId = state.activeCourseId;
+  if (!courseId || state.busy) return;
+  const cleanQ = questionText.trim();
+  if (!cleanQ) return;
+
+  clearError();
+  if (state.blocksDirty && state.job?.courses?.some((c) => c.course_id === courseId)) {
+    await syncEditedBlocksToJob({ silent: true });
+  }
+
+  const scopedJobIds = getScopedCourseJobIds(courseId);
+  if (Array.isArray(scopedJobIds) && scopedJobIds.length === 0) {
+    showError('At least one course document must be checked to run Q&A.');
+    return;
+  }
+
+  const chosenModel = el.courseQaModel?.value || 'auto';
+  setBusy(true, 'Searching course chunks & generating cited answer…');
+  el.courseQaSubmitBtn.disabled = true;
+
+  try {
+    const res = await fetch(`/api/courses/${encodeURIComponent(courseId)}/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        question: cleanQ,
+        model: chosenModel,
+        top_k: 6,
+        job_ids: scopedJobIds,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+
+    if (!state.courseThreads.has(courseId)) {
+      state.courseThreads.set(courseId, []);
+    }
+    state.courseThreads.get(courseId).unshift(data);
+    el.courseQaInput.value = '';
+    await renderCourseQaThread();
+    announce(`Answered question using ${data.citations?.length || 0} course source(s).`);
+  } catch (err) {
+    showError(`Course Q&A failed: ${err.message}`);
+  } finally {
+    setBusy(false);
+    el.courseQaSubmitBtn.disabled = false;
+  }
+}
+
+async function renderCourseQaThread() {
+  if (!el.courseQaThread) return;
+  const courseId = state.activeCourseId;
+  const turns = (courseId && state.courseThreads.get(courseId)) || [];
+  el.courseQaThread.replaceChildren();
+  if (el.courseQaClearBtn) {
+    el.courseQaClearBtn.hidden = turns.length === 0;
+  }
+  if (!turns.length) return;
+
+  const mathTargets = [];
+  for (const turn of turns) {
+    const card = document.createElement('article');
+    card.className = 'qa-turn-card';
+
+    const qRow = document.createElement('div');
+    qRow.className = 'qa-question-row';
+    const qText = document.createElement('div');
+    qText.className = 'qa-question-text';
+    qText.textContent = turn.question;
+    const modelChip = document.createElement('span');
+    modelChip.className = 'pill';
+    modelChip.textContent = turn.model_used || 'Hybrid Retrieval';
+    qRow.append(qText, modelChip);
+    card.appendChild(qRow);
+
+    const ansBody = document.createElement('div');
+    ansBody.className = 'qa-answer-body';
+    safeSetDocumentHTML(ansBody, turn.answer_html || '<p class="muted">No answer returned.</p>');
+
+    const citeByIndex = new Map((turn.citations || []).map((c) => [Number(c.cite_index), c]));
+    for (const pill of ansBody.querySelectorAll('.cite-pill')) {
+      const rawNum = pill.getAttribute('data-cite') || pill.textContent?.match(/^\[(\d+)\b/)?.[1];
+      const citeObj = citeByIndex.get(Number(rawNum));
+      if (citeObj) {
+        pill.addEventListener('click', () => jumpToCourseCitation(citeObj));
+      }
+    }
+    card.appendChild(ansBody);
+    mathTargets.push(ansBody);
+
+    if (turn.citations?.length) {
+      const det = document.createElement('details');
+      det.className = 'course-sources-details';
+      const sum = document.createElement('summary');
+      sum.textContent = `Matched Course Sources (${turn.citations.length}) — click to highlight scan`;
+      det.appendChild(sum);
+
+      const grid = document.createElement('div');
+      grid.className = 'course-sources-grid';
+      for (const cite of turn.citations) {
+        const srcCard = document.createElement('div');
+        srcCard.className = 'course-source-card';
+
+        const srcHead = document.createElement('div');
+        srcHead.className = 'course-source-head';
+        const srcTitle = document.createElement('span');
+        srcTitle.className = 'course-source-title';
+        const secPart = cite.heading_path ? ` · ${cite.heading_path}` : '';
+        srcTitle.textContent = `[${cite.cite_index}] ${cite.doc_title} · p.${cite.page_no}${secPart}`;
+
+        const jumpBtn = document.createElement('button');
+        jumpBtn.type = 'button';
+        jumpBtn.className = 'btn btn-secondary btn-sm';
+        jumpBtn.textContent = 'Highlight on Scan';
+        jumpBtn.addEventListener('click', () => jumpToCourseCitation(cite));
+        srcHead.append(srcTitle, jumpBtn);
+        srcCard.appendChild(srcHead);
+
+        if (cite.figure_url) {
+          const figThumb = document.createElement('img');
+          figThumb.className = 'course-source-thumb';
+          figThumb.src = cite.figure_url;
+          figThumb.alt = `Cited figure from ${cite.doc_title} page ${cite.page_no}`;
+          figThumb.loading = 'lazy';
+          srcCard.appendChild(figThumb);
+        }
+
+        const snippet = document.createElement('div');
+        snippet.className = 'course-source-snippet';
+        const rawSnippet = String(cite.content || '');
+        snippet.textContent = rawSnippet.length > 320 ? `${rawSnippet.slice(0, 320)}…` : rawSnippet;
+        srcCard.appendChild(snippet);
+        mathTargets.push(snippet);
+
+        grid.appendChild(srcCard);
+      }
+      det.appendChild(grid);
+      card.appendChild(det);
+    }
+
+    el.courseQaThread.appendChild(card);
+  }
+
+  if (window.MathJax?.typesetPromise && mathTargets.length) {
+    try {
+      window.MathJax.typesetClear?.(mathTargets);
+      await window.MathJax.typesetPromise(mathTargets);
+    } catch {
+      // Non-fatal
+    }
+  }
+}
+
 /* ---------------- Event Wiring ---------------- */
 function wireEvents() {
   el.pipelineSelect.addEventListener('change', () => {
@@ -2030,6 +2723,113 @@ function wireEvents() {
   el.openHistoryBtn.addEventListener('click', () => {
     refreshHistory();
     el.historyDialog.showModal();
+  });
+
+  // Course Hub & Opt-in Indexing events
+  el.addToCourseBtn?.addEventListener('click', openCourseAssignDialog);
+  el.assignCourseSelect?.addEventListener('change', syncAssignCourseFieldset);
+  el.courseAssignForm?.addEventListener('submit', handleAssignCourseSubmit);
+
+  el.courseHubSelect?.addEventListener('change', async () => {
+    state.activeCourseId = el.courseHubSelect.value || null;
+    updateAddToCourseButton();
+    await loadActiveCourseDetail(state.activeCourseId);
+  });
+  el.hubNewCourseBtn?.addEventListener('click', () => {
+    if (!el.hubCreateForm) return;
+    el.hubCreateForm.hidden = false;
+    el.hubNewName?.focus();
+  });
+  el.hubCancelCreateBtn?.addEventListener('click', () => {
+    if (el.hubCreateForm) el.hubCreateForm.hidden = true;
+  });
+  el.hubCreateForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = el.hubNewName?.value.trim() || '';
+    const code = el.hubNewCode?.value.trim() || '';
+    if (!name) {
+      el.hubNewName?.focus();
+      return;
+    }
+    clearError();
+    try {
+      const res = await fetch('/api/courses', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, code }),
+      });
+      const created = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(created.detail || `HTTP ${res.status}`);
+      el.hubNewName.value = '';
+      el.hubNewCode.value = '';
+      el.hubCreateForm.hidden = true;
+      await refreshCourses({ selectCourseId: created.course_id });
+      announce(`Created course ${created.name}.`);
+    } catch (err) {
+      showError(`Could not create course: ${err.message}`);
+    }
+  });
+  el.hubAddCurrentBtn?.addEventListener('click', quickIndexCurrentDocIntoActiveCourse);
+  let deleteArmTimer = null;
+  el.hubDeleteCourseBtn?.addEventListener('click', async () => {
+    const detail = state.activeCourseDetail;
+    if (!detail) return;
+    if (el.hubDeleteCourseBtn.dataset.armed !== 'true') {
+      el.hubDeleteCourseBtn.dataset.armed = 'true';
+      el.hubDeleteCourseBtn.textContent = 'Confirm Delete?';
+      announce(`Press Confirm Delete again to delete course ${detail.name}.`);
+      clearTimeout(deleteArmTimer);
+      deleteArmTimer = setTimeout(() => {
+        delete el.hubDeleteCourseBtn.dataset.armed;
+        el.hubDeleteCourseBtn.textContent = 'Delete Course';
+      }, 3500);
+      return;
+    }
+    clearTimeout(deleteArmTimer);
+    delete el.hubDeleteCourseBtn.dataset.armed;
+    el.hubDeleteCourseBtn.textContent = 'Delete Course';
+    clearError();
+    try {
+      const res = await fetch(`/api/courses/${encodeURIComponent(detail.course_id)}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      state.courseThreads.delete(detail.course_id);
+      state.courseScopedJobs.delete(detail.course_id);
+      if (state.job?.courses) {
+        state.job.courses = state.job.courses.filter((c) => c.course_id !== detail.course_id);
+      }
+      await refreshCourses({ keepSelection: false });
+      announce(`Deleted course ${detail.name}.`);
+    } catch (err) {
+      showError(`Could not delete course: ${err.message}`);
+    }
+  });
+  el.courseQaForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    askActiveCourse(el.courseQaInput.value);
+  });
+  // IME-safe Enter submit (Modern Web Guidance)
+  el.courseQaInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      el.courseQaForm?.requestSubmit();
+    }
+  });
+  for (const chip of document.querySelectorAll('[data-qa-prompt]')) {
+    chip.addEventListener('click', () => {
+      const prompt = chip.getAttribute('data-qa-prompt') || '';
+      if (el.courseQaInput) {
+        el.courseQaInput.value = prompt;
+        el.courseQaInput.focus();
+      }
+      askActiveCourse(prompt);
+    });
+  }
+  el.courseQaClearBtn?.addEventListener('click', () => {
+    if (state.activeCourseId) {
+      state.courseThreads.delete(state.activeCourseId);
+      renderCourseQaThread();
+      announce('Cleared Q&A thread.');
+    }
   });
 
   el.gtDocSelect.addEventListener('change', syncCorpusSelectionUI);
@@ -2161,3 +2961,4 @@ wireEvents();
 loadRuntimeInfo();
 refreshCorpus();
 refreshHistory();
+refreshCourses();
