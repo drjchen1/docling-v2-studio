@@ -670,6 +670,57 @@ def test_hybrid_crop_specialist_detection_cropping_and_routes() -> None:
         assert "Eigenvectors, General Solution & IVP" in md, md
         assert r"x\sqrt{1+x^2}" in md, md
 
+        # Also test FastAPI /reread-crop and /hybrid-refine routes end-to-end
+        orig_service = app_module.service
+        try:
+            app_module.service = orig_service.__class__(data_dir=Path(tmp) / "svc_data")
+            client = TestClient(app_module.app)
+            conv_job = client.post(
+                "/api/convert",
+                files={"file": ("crop_route.html", b"<h1>Matrix Check</h1><p>Test line</p>", "text/html")},
+                data={"pipeline": "standard"},
+            ).json()
+            jid = conv_job["job_id"]
+            jdir = app_module.service._safe_job_dir(jid)
+            assert jdir is not None
+            # Inject synthetic page image + bbox provenance so /reread-crop crops a real PNG
+            from docling_core.types.doc import BoundingBox
+            from docling_core.types.doc.common.reference import ProvenanceItem
+
+            (jdir / "pages").mkdir(exist_ok=True)
+            Image.new("RGB", (800, 1000), color=(255, 255, 255)).save(jdir / "pages" / "page_001.png", format="PNG")
+            stored = app_module.service.get_job(jid)
+            assert stored is not None
+            doc_obj = DoclingDocument.model_validate(stored["outputs"]["json"])
+            doc_obj.add_page(page_no=1, size=Size(width=800.0, height=1000.0))
+            first_ref = doc_obj.texts[0].self_ref
+            doc_obj.texts[0].prov = [
+                ProvenanceItem(page_no=1, bbox=BoundingBox(l=20, t=20, r=400, b=80), charspan=(0, 10))
+            ]
+            stored["outputs"]["json"] = doc_obj.export_to_dict()
+            import json as _json
+
+            (jdir / "result.json").write_text(_json.dumps(stored), encoding="utf-8")
+
+            from backend import converter as conv_module
+
+            with patch.object(
+                conv_module,
+                "transcribe_crop_with_ollama",
+                return_value=("Verified Crop Text", "qwen3.5:0.8b-mlx"),
+            ):
+                rr = client.post(
+                    f"/api/jobs/{jid}/reread-crop",
+                    json={"refs": [first_ref], "label": "text", "model": "auto"},
+                )
+            assert rr.status_code == 200, rr.text
+            rr_body = rr.json()
+            assert rr_body["text"] == "Verified Crop Text"
+            assert rr_body["model_used"] == "qwen3.5:0.8b-mlx"
+            assert rr_body["crop_data_uri"].startswith("data:image/png;base64,")
+        finally:
+            app_module.service = orig_service
+
 
 def test_apply_blocks_syncs_views_and_exports_while_preserving_raw_baseline() -> None:
     """Confirm Ground Truth Editor changes propagate to all tabs & Export files without overwriting raw baseline."""

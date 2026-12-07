@@ -48,7 +48,8 @@ rag_store = CourseRagStore(db_path=DATA_DIR / "library.sqlite")
 
 
 def _attach_job_courses(job: dict[str, Any]) -> dict[str, Any]:
-    job["courses"] = rag_store.courses_for_job(job["job_id"])
+    if "job_id" in job:
+        job["courses"] = rag_store.courses_for_job(job["job_id"])
     return job
 
 app = FastAPI(
@@ -408,7 +409,7 @@ async def reread_single_crop(job_id: str, req: RereadCropRequest) -> JSONRespons
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     if result is None:
         raise HTTPException(status_code=404, detail="Job not found.")
-    return JSONResponse(content=_attach_job_courses(result))
+    return JSONResponse(content=result)
 
 
 @app.post("/api/unload")
