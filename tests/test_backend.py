@@ -670,6 +670,36 @@ def test_hybrid_crop_specialist_detection_cropping_and_routes() -> None:
         assert "Eigenvectors, General Solution & IVP" in md, md
         assert r"x\sqrt{1+x^2}" in md, md
 
+        # Verify transcribe_crop_with_ollama enforces think=False + strict non-solving OCR system prompt
+        import io as _io
+        import json as _json_mod
+
+        captured_req_body: dict[str, object] = {}
+
+        class _FakeOllamaCropResp:
+            def __enter__(self):
+                return _io.BytesIO(
+                    _json_mod.dumps({"message": {"content": "<think>ignore</think>\\int_0^1 x\\,dx ="}}).encode("utf-8")
+                )
+
+            def __exit__(self, *args):
+                return False
+
+        def _capture_open(req, timeout=None):
+            captured_req_body.update(_json_mod.loads(req.data.decode("utf-8")))
+            return _FakeOllamaCropResp()
+
+        with (
+            patch.object(crop_specialist, "pick_best_crop_vlm", return_value="qwen3.5:0.8b-mlx"),
+            patch.object(crop_specialist._LOCAL_OPENER, "open", side_effect=_capture_open),
+        ):
+            out_tex, used_m = crop_specialist.transcribe_crop_with_ollama(crop_im, label="formula", model="auto")
+        assert out_tex == r"\int_0^1 x\,dx =", out_tex
+        assert used_m == "qwen3.5:0.8b-mlx"
+        assert captured_req_body.get("think") is False
+        msgs = captured_req_body.get("messages") or []
+        assert msgs[0]["role"] == "system" and "Do NOT reason, explain, solve" in msgs[0]["content"]
+
         # Also test FastAPI /reread-crop and /hybrid-refine routes end-to-end
         orig_service = app_module.service
         try:

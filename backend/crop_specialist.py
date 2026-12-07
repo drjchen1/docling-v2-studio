@@ -25,10 +25,10 @@ from docling_core.types.doc.document import (
 from PIL import Image
 
 from backend.accessibility import (
-    OLLAMA_BASE_URL,
     _check_latex_balance,
     _iter_semantic_stream,
     _LOCAL_OPENER,
+    _resolve_ollama_base_url,
     detect_local_vision_models,
 )
 from backend.dataset import _union_prov
@@ -261,6 +261,15 @@ def _clean_crop_transcription(raw: str, label: str) -> str:
     return re.sub(r" {2,}", " ", text).strip()
 
 
+_CROP_OCR_SYSTEM_PROMPT = (
+    "You are a strict verbatim optical character and handwriting recognizer (OCR), NOT a math solver or tutor.\n"
+    "Hard rules:\n"
+    "1. Read ONLY the exact characters, words, and mathematical symbols physically written in the image.\n"
+    "2. Do NOT reason, explain, solve, evaluate, simplify, or complete unfinished expressions (if a line ends at '=', stop at '=').\n"
+    "3. Preserve any mathematical or algebraic mistakes made by the writer exactly as written."
+)
+
+
 def transcribe_crop_with_ollama(
     crop_img: Image.Image,
     *,
@@ -280,26 +289,28 @@ def transcribe_crop_with_ollama(
 
     if label == "formula":
         prompt = (
-            "Transcribe ONLY the handwritten mathematical equation in this cropped image into clean LaTeX.\n"
+            "Transcribe verbatim ONLY the handwritten mathematical expression visible in this cropped image into LaTeX.\n"
             "Rules:\n"
             "- Output ONLY the raw LaTeX expression (no $$ delimiters, no markdown fences, no commentary).\n"
+            "- Do NOT solve, simplify, evaluate integrals/derivatives, or fill in missing steps—copy the exact notation as written.\n"
             "- Preserve every column and row of matrices (\\begin{bmatrix}...\\end{bmatrix}), integral/sum limits, "
             "primes ('), square roots (\\sqrt{...}), and vector arrows (\\vec{x}, \\vec{0}).\n"
-            "- Use \\begin{aligned} ... \\end{aligned} only if there are multiple stacked lines."
+            "- Use \\begin{aligned} ... \\end{aligned} only if multiple lines are visibly written in the image."
         )
     elif label in ("title", "section_header"):
         prompt = (
-            "Transcribe ONLY the handwritten heading in this cropped image as a single plain line.\n"
+            "Transcribe verbatim ONLY the handwritten heading visible in this cropped image as a single plain line.\n"
             "Rules:\n"
-            "- Output ONLY the heading text (no '#' markdown prefix, no commentary).\n"
+            "- Output ONLY the heading text as written (no '#' markdown prefix, no commentary, no rewriting).\n"
             "- Transcribe handwritten ampersands as '&' (never as ζ or \\xi).\n"
             "- Wrap any inline mathematical symbols in $...$."
         )
     else:
         prompt = (
-            "Transcribe the handwritten note text in this cropped image faithfully.\n"
+            "Transcribe verbatim ONLY the handwritten note text visible in this cropped image.\n"
             "Rules:\n"
-            "- Output ONLY the transcribed text (no markdown fences, no commentary).\n"
+            "- Output ONLY the transcribed text (no markdown fences, no explanations, no problem solving).\n"
+            "- Do NOT answer questions, simplify expressions, or complete unfinished equations—transcribe strictly what is on the page.\n"
             "- Keep English words as plain text and wrap inline math expressions in $...$.\n"
             "- Pay close attention to mathematical terms (e.g. Eigenvectors, Wronskian, Unstable manifold), "
             "square roots (\\sqrt{...}), integrals (\\int), and parentheses '(' vs 'C'."
@@ -316,15 +327,19 @@ def transcribe_crop_with_ollama(
         },
         "messages": [
             {
+                "role": "system",
+                "content": _CROP_OCR_SYSTEM_PROMPT,
+            },
+            {
                 "role": "user",
                 "content": prompt,
                 "images": [b64],
-            }
+            },
         ],
     }
 
     req = urllib.request.Request(
-        f"{OLLAMA_BASE_URL}/api/chat",
+        f"{_resolve_ollama_base_url()}/api/chat",
         data=json.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method="POST",
