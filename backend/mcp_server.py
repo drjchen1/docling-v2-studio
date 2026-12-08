@@ -50,7 +50,7 @@ class McpCourseServer:
             return None
         root = self.jobs_dir.resolve()
         candidate = (self.jobs_dir / clean_id).resolve()
-        if not str(candidate).startswith(str(root) + os.sep):
+        if candidate == root or not candidate.is_relative_to(root):
             return None
         result_file = candidate / "result.json"
         if not result_file.is_file():

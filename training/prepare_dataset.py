@@ -134,6 +134,11 @@ def build_training_dataset(
     train_rows: list[dict[str, Any]] = []
     val_rows: list[dict[str, Any]] = []
     summary: dict[str, Any] = {"train_docs": [], "holdout_docs": [], "train_pages": 0, "train_rows": 0}
+    if not dataset_dir.exists():
+        (out_dir / "train.jsonl").write_text("", encoding="utf-8")
+        (out_dir / "valid.jsonl").write_text("", encoding="utf-8")
+        (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        return summary
 
     for sample_dir in sorted(dataset_dir.iterdir()):
         meta_file = sample_dir / "meta.json"
@@ -187,14 +192,10 @@ def build_training_dataset(
                 )
 
     summary["train_rows"] = len(train_rows)
-    (out_dir / "train.jsonl").write_text(
-        "\n".join(json.dumps(r, ensure_ascii=False) for r in train_rows) + "\n",
-        encoding="utf-8",
-    )
-    (out_dir / "valid.jsonl").write_text(
-        "\n".join(json.dumps(r, ensure_ascii=False) for r in val_rows) + "\n",
-        encoding="utf-8",
-    )
+    train_text = ("\n".join(json.dumps(r, ensure_ascii=False) for r in train_rows) + "\n") if train_rows else ""
+    val_text = ("\n".join(json.dumps(r, ensure_ascii=False) for r in val_rows) + "\n") if val_rows else ""
+    (out_dir / "train.jsonl").write_text(train_text, encoding="utf-8")
+    (out_dir / "valid.jsonl").write_text(val_text, encoding="utf-8")
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     return summary
 

@@ -14,29 +14,30 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from backend.accessibility import detect_local_vision_models
-from backend.converter import (
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(PROJECT_ROOT / ".env")
+
+from backend.accessibility import detect_local_vision_models  # noqa: E402
+from backend.converter import (  # noqa: E402
     SUPPORTED_EXTENSIONS,
     ConversionConfig,
     DoclingStudioService,
     list_pipelines,
 )
-from backend.dataset import (
+from backend.dataset import (  # noqa: E402
     DatasetStore,
     EditedBlock,
     SaveGroundTruthRequest,
 )
-from backend.exporters import wrap_standalone_accessible_html
-from backend.rag_store import CourseRagStore, detect_local_rag_models
-from backend.study_generator import (
+from backend.exporters import wrap_standalone_accessible_html  # noqa: E402
+from backend.rag_store import CourseRagStore, detect_local_rag_models  # noqa: E402
+from backend.study_generator import (  # noqa: E402
     StudyKind,
     export_study_artifact,
     generate_course_study_artifact,
     render_study_html,
 )
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-load_dotenv(PROJECT_ROOT / ".env")
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
 DATA_DIR = PROJECT_ROOT / "data"
 CORPUS_DIR = PROJECT_ROOT / "corpus"
@@ -76,7 +77,7 @@ def _safe_asset_file(job_id: str, subdir: str, filename: str) -> Path:
         raise HTTPException(status_code=404, detail="Job not found.")
     target = (job_dir / subdir / filename).resolve()
     parent = (job_dir / subdir).resolve()
-    if not str(target).startswith(str(parent) + "/") or not target.is_file():
+    if target == parent or not target.is_relative_to(parent) or not target.is_file():
         raise HTTPException(status_code=404, detail="Asset not found.")
     return target
 
@@ -432,7 +433,8 @@ async def serve_corpus_doc(filename: str) -> FileResponse:
     if not re.fullmatch(r"[A-Za-z0-9._-]+", filename):
         raise HTTPException(status_code=400, detail="Invalid corpus filename.")
     target = (CORPUS_DIR / filename).resolve()
-    if not str(target).startswith(str(CORPUS_DIR.resolve()) + "/") or not target.is_file():
+    parent = CORPUS_DIR.resolve()
+    if target == parent or not target.is_relative_to(parent) or not target.is_file():
         raise HTTPException(status_code=404, detail="Corpus document not found.")
     media = "application/json" if filename.endswith(".json") else "text/html; charset=utf-8"
     return FileResponse(target, media_type=media)
@@ -517,6 +519,23 @@ async def get_dataset_sample(doc_id: str) -> JSONResponse:
     if sample is None:
         raise HTTPException(status_code=404, detail="Dataset sample not found.")
     return JSONResponse(content=sample)
+
+
+@app.post("/api/dataset/{doc_id}/open")
+async def open_dataset_sample_into_workbench(doc_id: str) -> JSONResponse:
+    sample = dataset_store.get_sample(doc_id)
+    if sample is None:
+        raise HTTPException(status_code=404, detail="Dataset sample not found.")
+    meta = sample.get("meta") or {}
+    job_id = str(meta.get("job_id") or "").strip()
+    job = service.get_job(job_id) if job_id else None
+    if job is None:
+        safe_id = dataset_store._safe_doc_id(doc_id)
+        sample_dir = dataset_store.dataset_dir / safe_id
+        job = await asyncio.to_thread(service.restore_job_from_dataset_sample, sample_dir, meta)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Saved sample has no restorable document JSON.")
+    return JSONResponse(content={"sample": sample, "job": _attach_job_courses(job)})
 
 
 @app.delete("/api/dataset/{doc_id}")

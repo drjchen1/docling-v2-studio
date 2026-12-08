@@ -371,6 +371,7 @@ function initTabs() {
     }
     targetTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     if (moveFocus) targetTab.focus();
+    updateCopyButtonAvailability();
     if (leavingEditor && state.blocksDirty) {
       await syncEditedBlocksToJob({ silent: true });
     }
@@ -1306,43 +1307,71 @@ async function refreshHistory() {
 }
 
 /* ---------------- Copy Active Output ---------------- */
-async function copyActiveTabContent() {
-  if (!state.job) return;
-  if (state.blocksDirty) {
-    await syncEditedBlocksToJob({ silent: true });
+function courseHubCopyableMarkdown() {
+  if (state.activeStudyArtifact && state.activeStudyArtifact.course_id === state.activeCourseId) {
+    return `# ${state.activeStudyArtifact.title}\n\n${state.activeStudyArtifact.markdown_content || ''}`;
   }
-  const job = state.job;
-  let text = '';
-  const pno = String(activePageNumber());
-  const usePage = state.scope === 'page';
+  const turns = (state.activeCourseId && state.courseThreads.get(state.activeCourseId)) || [];
+  if (turns.length > 0) {
+    return `## Q: ${turns[0].question}\n\n${turns[0].answer_markdown || ''}`;
+  }
+  return '';
+}
 
-  switch (state.activeTab) {
-    case 'tab-rendered':
-      text = usePage
-        ? (job.outputs.accessible_html_by_page?.[pno] ?? job.outputs.accessible_html)
-        : job.outputs.accessible_html;
-      break;
-    case 'tab-native':
-      text = usePage
-        ? (job.outputs.native_html_by_page?.[pno] || job.outputs.native_html)
-        : job.outputs.native_html;
-      break;
-    case 'tab-markdown':
-      text = usePage
-        ? (job.outputs.markdown_by_page?.[pno] ?? job.outputs.markdown)
-        : job.outputs.markdown;
-      break;
-    case 'tab-latex':
-      text = job.outputs.latex;
-      break;
-    case 'tab-doclang':
-      text = job.outputs.doclang;
-      break;
-    case 'tab-json':
-      text = JSON.stringify(job.outputs.json, null, 2);
-      break;
-    default:
-      text = job.outputs.markdown;
+function updateCopyButtonAvailability() {
+  if (!el.copyActiveBtn) return;
+  if (state.activeTab === 'tab-courses') {
+    el.copyActiveBtn.disabled = !courseHubCopyableMarkdown() && !state.job;
+  } else {
+    el.copyActiveBtn.disabled = !state.job;
+  }
+}
+
+async function copyActiveTabContent() {
+  let text = '';
+  if (state.activeTab === 'tab-courses') {
+    text = courseHubCopyableMarkdown();
+    if (!text && state.job) {
+      text = state.job.outputs.markdown || '';
+    }
+    if (!text) return;
+  } else {
+    if (!state.job) return;
+    if (state.blocksDirty) {
+      await syncEditedBlocksToJob({ silent: true });
+    }
+    const job = state.job;
+    const pno = String(activePageNumber());
+    const usePage = state.scope === 'page';
+
+    switch (state.activeTab) {
+      case 'tab-rendered':
+        text = usePage
+          ? (job.outputs.accessible_html_by_page?.[pno] ?? job.outputs.accessible_html)
+          : job.outputs.accessible_html;
+        break;
+      case 'tab-native':
+        text = usePage
+          ? (job.outputs.native_html_by_page?.[pno] || job.outputs.native_html)
+          : job.outputs.native_html;
+        break;
+      case 'tab-markdown':
+        text = usePage
+          ? (job.outputs.markdown_by_page?.[pno] ?? job.outputs.markdown)
+          : job.outputs.markdown;
+        break;
+      case 'tab-latex':
+        text = job.outputs.latex;
+        break;
+      case 'tab-doclang':
+        text = job.outputs.doclang;
+        break;
+      case 'tab-json':
+        text = JSON.stringify(job.outputs.json, null, 2);
+        break;
+      default:
+        text = job.outputs.markdown;
+    }
   }
 
   try {
@@ -1430,23 +1459,57 @@ function initReaderPrefs() {
   });
 }
 
-/* ---------------- Theme Toggle ---------------- */
+/* ---------------- Theme Toggle (<meta name="color-scheme"> per Modern Web Guidance) ---------------- */
 function initTheme() {
-  const saved = localStorage.getItem('docling-studio-theme');
-  if (saved === 'light' || saved === 'dark') {
-    document.documentElement.dataset.theme = saved;
-  }
-  el.themeBtn.addEventListener('click', () => {
-    const cur = document.documentElement.dataset.theme;
-    const next = cur === 'dark' ? 'light' : cur === 'light' ? '' : 'dark';
-    if (next) {
-      document.documentElement.dataset.theme = next;
-      localStorage.setItem('docling-studio-theme', next);
-    } else {
-      delete document.documentElement.dataset.theme;
-      localStorage.removeItem('docling-studio-theme');
+  const schemeMeta = document.querySelector('meta[name="color-scheme"]');
+  const darkMql = window.matchMedia('(prefers-color-scheme: dark)');
+
+  const getStoredScheme = () => {
+    try {
+      const v = localStorage.getItem('color-scheme');
+      return v === 'light' || v === 'dark' ? v : null;
+    } catch {
+      return null;
     }
-    announce(`Color theme set to ${next || 'system auto'}.`);
+  };
+
+  const syncThemeUI = () => {
+    const stored = getStoredScheme();
+    if (schemeMeta) {
+      schemeMeta.content = stored || 'light dark';
+    }
+    const rendered = stored || (darkMql.matches ? 'dark' : 'light');
+    el.themeBtn.textContent = stored ? `Theme: ${stored === 'dark' ? 'Dark' : 'Light'}` : 'Theme';
+    el.themeBtn.setAttribute(
+      'aria-label',
+      `Switch to ${rendered === 'dark' ? 'light' : 'dark'} theme`,
+    );
+  };
+
+  syncThemeUI();
+  darkMql.addEventListener('change', syncThemeUI);
+  window.addEventListener('storage', (e) => {
+    if (e.key === 'color-scheme') syncThemeUI();
+  });
+
+  el.themeBtn.addEventListener('click', () => {
+    const stored = getStoredScheme();
+    const systemScheme = darkMql.matches ? 'dark' : 'light';
+    const currentRendered = stored || systemScheme;
+    const target = currentRendered === 'dark' ? 'light' : 'dark';
+    try {
+      if (target === systemScheme) {
+        localStorage.removeItem('color-scheme');
+      } else {
+        localStorage.setItem('color-scheme', target);
+      }
+    } catch {}
+    syncThemeUI();
+    announce(
+      target === systemScheme
+        ? `Color scheme reset to system default (${target}).`
+        : `Color scheme set to ${target}.`,
+    );
   });
 }
 
@@ -1704,15 +1767,10 @@ function syncCorpusSelectionUI() {
 async function openSavedGroundTruth(docId) {
   clearError();
   try {
-    const sampleRes = await fetch(`/api/dataset/${encodeURIComponent(docId)}`);
-    if (!sampleRes.ok) throw new Error(`HTTP ${sampleRes.status}`);
-    const sample = await sampleRes.json();
-    const jobId = sample.meta?.job_id;
-    if (!jobId) throw new Error('Saved sample has no linked conversion job.');
-
-    const jobRes = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
-    if (!jobRes.ok) throw new Error(`Linked job ${jobId} not found.`);
-    const fullJob = await jobRes.json();
+    const openRes = await fetch(`/api/dataset/${encodeURIComponent(docId)}/open`, { method: 'POST' });
+    const payload = await openRes.json().catch(() => ({}));
+    if (!openRes.ok) throw new Error(payload.detail || `HTTP ${openRes.status}`);
+    const { sample, job: fullJob } = payload;
 
     loadJobIntoView(fullJob);
     await loadJobBlocksForEditor(fullJob);
@@ -1729,6 +1787,9 @@ async function openSavedGroundTruth(docId) {
     }
     if (sample.meta?.split) el.gtSplitSelect.value = sample.meta.split;
     if (sample.meta?.notes) el.gtNotes.value = sample.meta.notes;
+    if (fullJob.status === 'restored') {
+      refreshHistory();
+    }
 
     el.corpusDialog.close();
     document.getElementById('tab-editor')?.click();
@@ -1965,9 +2026,50 @@ function renderEditorBlocks() {
     labelSelect.addEventListener('change', () => {
       state.editedBlocks[idx].label = labelSelect.value;
       markBlocksDirty();
-      updateMathPreview(previewEl, labelSelect.value, state.editedBlocks[idx].text);
+      renderEditorBlocks();
     });
     meta.append(num, labelSelect);
+
+    if (block.label === 'section_header') {
+      const levelSelect = document.createElement('select');
+      levelSelect.className = 'select-sm';
+      levelSelect.setAttribute('aria-label', `Block ${idx + 1} heading level`);
+      for (const [lvlVal, lvlText] of [
+        ['1', 'H2 (Main)'],
+        ['2', 'H3 (Sub)'],
+        ['3', 'H4 (Detail)'],
+      ]) {
+        const opt = document.createElement('option');
+        opt.value = lvlVal;
+        opt.textContent = lvlText;
+        levelSelect.appendChild(opt);
+      }
+      levelSelect.value = String(Math.max(1, Math.min(3, Number(block.level) || 1)));
+      levelSelect.addEventListener('change', () => {
+        state.editedBlocks[idx].level = parseInt(levelSelect.value, 10) || 1;
+        markBlocksDirty();
+      });
+      meta.appendChild(levelSelect);
+    } else if (block.label === 'list_item') {
+      const listKindSelect = document.createElement('select');
+      listKindSelect.className = 'select-sm';
+      listKindSelect.setAttribute('aria-label', `Block ${idx + 1} list style`);
+      for (const [enumVal, enumText] of [
+        ['false', '• Bullet'],
+        ['true', '1. Numbered'],
+      ]) {
+        const opt = document.createElement('option');
+        opt.value = enumVal;
+        opt.textContent = enumText;
+        listKindSelect.appendChild(opt);
+      }
+      listKindSelect.value = String(Boolean(block.enumerated));
+      listKindSelect.addEventListener('change', () => {
+        state.editedBlocks[idx].enumerated = listKindSelect.value === 'true';
+        markBlocksDirty();
+      });
+      meta.appendChild(listKindSelect);
+    }
     if (flagInfo) {
       const flagPill = document.createElement('span');
       flagPill.className = 'gt-flag-pill';
@@ -2782,6 +2884,7 @@ async function renderCourseQaThread() {
   if (el.courseQaClearBtn) {
     el.courseQaClearBtn.hidden = turns.length === 0;
   }
+  updateCopyButtonAvailability();
   if (!turns.length) return;
 
   const mathTargets = [];
@@ -2929,10 +3032,12 @@ async function renderStudyGeneratorPanel() {
 
   if (!guides.length || !state.activeStudyArtifact || state.activeStudyArtifact.course_id !== detail.course_id) {
     el.studyViewerShell.hidden = true;
+    updateCopyButtonAvailability();
     return;
   }
 
   el.studyViewerShell.hidden = false;
+  updateCopyButtonAvailability();
   el.studySavedSelect.replaceChildren();
   for (const g of guides) {
     const opt = document.createElement('option');

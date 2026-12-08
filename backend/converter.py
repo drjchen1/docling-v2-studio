@@ -1315,11 +1315,86 @@ class DoclingStudioService:
             return None
         return path, media_type
 
+    def restore_job_from_dataset_sample(
+        self,
+        sample_dir: Path,
+        meta: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        """Rebuild a live workbench job from a saved dataset/<doc_id>/ directory if the original job was deleted."""
+        import shutil
+
+        raw_json_path = sample_dir / "raw" / "docling.json"
+        corr_json_path = sample_dir / "corrected" / "docling.json"
+        src_json_path = raw_json_path if raw_json_path.is_file() else corr_json_path
+        if not src_json_path.is_file():
+            return None
+
+        raw_id = str(meta.get("job_id") or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", raw_id):
+            raw_id = f"{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
+
+        job_dir = self.jobs_dir / raw_id
+        pages_dir = job_dir / "pages"
+        figs_dir = job_dir / "figures"
+        pages_dir.mkdir(parents=True, exist_ok=True)
+        figs_dir.mkdir(parents=True, exist_ok=True)
+
+        rendered_pages: list[dict[str, Any]] = []
+        src_pages = sample_dir / "pages"
+        if src_pages.is_dir():
+            for idx, png in enumerate(sorted(src_pages.glob("*.png")), start=1):
+                shutil.copy2(png, pages_dir / png.name)
+                m_pno = re.search(r"(\d+)", png.stem)
+                pno = int(m_pno.group(1)) if m_pno else idx
+                w, h = 0, 0
+                try:
+                    with Image.open(png) as im:
+                        w, h = im.size
+                except Exception:
+                    pass
+                rendered_pages.append(
+                    {
+                        "page_no": pno,
+                        "url": f"/api/jobs/{raw_id}/pages/{png.name}",
+                        "width": w,
+                        "height": h,
+                    }
+                )
+
+        src_figs = sample_dir / "figures"
+        if src_figs.is_dir():
+            for png in sorted(src_figs.glob("*.png")):
+                shutil.copy2(png, figs_dir / png.name)
+
+        doc_dict = json.loads(src_json_path.read_text(encoding="utf-8"))
+        doc = DoclingDocument.model_validate(doc_dict)
+        orig_filename = str(meta.get("source_filename") or f"{meta.get('doc_id', 'sample')}.pdf")
+        safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(orig_filename).stem).strip("._") or "document"
+        pipe_id = str(meta.get("pipeline") or "granite_docling_v2_500m")
+        pipe_name = str(meta.get("pipeline_name") or pipe_id)
+
+        return self._write_job_outputs_and_payload(
+            job_id=raw_id,
+            job_dir=job_dir,
+            doc=doc,
+            original_filename=orig_filename,
+            safe_stem=safe_stem,
+            created_at=str(meta.get("updated_at") or datetime.now(timezone.utc).isoformat()),
+            elapsed=0.0,
+            status_str="restored",
+            warnings_list=[],
+            pipeline_id=pipe_id,
+            pipeline_title=pipe_name,
+            resolved_engine=str(meta.get("resolved_engine") or "dataset"),
+            config_dict={},
+            pages=rendered_pages,
+        )
+
     def _safe_job_dir(self, job_id: str) -> Path | None:
         if not re.fullmatch(r"[A-Za-z0-9_-]+", job_id):
             return None
         candidate = (self.jobs_dir / job_id).resolve()
         root = self.jobs_dir.resolve()
-        if not str(candidate).startswith(str(root) + os.sep):
+        if candidate == root or not candidate.is_relative_to(root):
             return None
         return candidate

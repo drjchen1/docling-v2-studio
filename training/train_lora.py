@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -31,12 +33,21 @@ def main() -> None:
         subprocess.run([py, str(PROJECT_ROOT / "training" / "prepare_dataset.py")], check=True)
 
     data_dir = RUN_DIR / "data"
+    summary_file = data_dir / "summary.json"
+    if summary_file.is_file():
+        summary = json.loads(summary_file.read_text(encoding="utf-8"))
+        if int(summary.get("train_rows") or 0) <= 0:
+            raise SystemExit(
+                "No 'Train' ground-truth samples found in dataset/. "
+                "Convert at least one scan, save it in Ground Truth Editor (Split: Train), and retry."
+            )
+
     adapter_dir = RUN_DIR / "adapters"
     adapter_dir.mkdir(parents=True, exist_ok=True)
     EXPORT_DIR.parent.mkdir(parents=True, exist_ok=True)
-    if not args.dry_run and EXPORT_DIR.exists():
-        import shutil
-        shutil.rmtree(EXPORT_DIR)
+    export_staging = RUN_DIR / "exported_model"
+    if export_staging.exists():
+        shutil.rmtree(export_staging)
 
     cmd = [
         py,
@@ -92,7 +103,7 @@ def main() -> None:
         "--output-path",
         str(adapter_dir / "adapters.safetensors"),
         "--export-model-path",
-        str(EXPORT_DIR),
+        str(export_staging),
         "--progress-file",
         str(RUN_DIR / "progress.jsonl"),
     ]
@@ -103,6 +114,13 @@ def main() -> None:
 
     print("Running:", " ".join(cmd))
     subprocess.run(cmd, check=True)
+
+    # Atomically swap staged model into EXPORT_DIR only after training succeeds
+    if not args.dry_run and export_staging.is_dir():
+        if EXPORT_DIR.exists():
+            shutil.rmtree(EXPORT_DIR)
+        shutil.move(str(export_staging), str(EXPORT_DIR))
+        print(f"Exported Personal LoRA model to {EXPORT_DIR}")
 
 
 if __name__ == "__main__":

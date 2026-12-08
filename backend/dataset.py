@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from docling_core.types.doc import DoclingDocument, TableCell, TableData
+from docling_core.types.doc import DoclingDocument, Size, TableCell, TableData
 from docling_core.types.doc.base import BoundingBox, CoordOrigin
 from docling_core.types.doc.common.reference import ProvenanceItem
 from docling_core.types.doc.document import (
@@ -201,7 +201,9 @@ def extract_editable_blocks(doc_dict: dict[str, Any]) -> list[dict[str, Any]]:
         norm_bbox = None
         if provs and page_no in dims:
             pw, ph = dims[page_no]
-            norm_bbox = _normalize_bbox(provs[0].bbox, pw, ph)
+            cand_bbox = _normalize_bbox(provs[0].bbox, pw, ph)
+            if cand_bbox and cand_bbox["x1"] > cand_bbox["x0"] and cand_bbox["y1"] > cand_bbox["y0"]:
+                norm_bbox = cand_bbox
 
         text = ""
         editable = True
@@ -408,11 +410,25 @@ def apply_block_edits(
                 blocks_changed += 1
             elif block.label not in ("table", "picture") and orig_text != block.text.strip():
                 blocks_changed += 1
+            elif block.label == "section_header" and int(getattr(orig_item, "level", 1) or 1) != block.level:
+                blocks_changed += 1
+            elif block.label == "list_item" and bool(getattr(orig_item, "enumerated", False)) != block.enumerated:
+                blocks_changed += 1
 
         provs: list[ProvenanceItem] = []
         for r in refs:
             provs.extend(getattr(ref_map[r], "prov", None) or [])
         merged_prov = _union_prov(provs)
+        if merged_prov is None and block.page_no >= 1:
+            target_pno = int(block.page_no)
+            if target_pno not in new_doc.pages and target_pno > 1:
+                new_doc.add_page(page_no=target_pno, size=Size(width=612.0, height=792.0))
+            if target_pno in new_doc.pages:
+                merged_prov = ProvenanceItem(
+                    page_no=target_pno,
+                    bbox=BoundingBox(l=0.0, t=0.0, r=0.0, b=0.0),
+                    charspan=(0, 0),
+                )
 
         text = block.text.strip()
         if block.label == "table":
@@ -812,7 +828,7 @@ class DatasetStore:
             return False
         root = self.dataset_dir.resolve()
         sample_dir = (self.dataset_dir / safe_id).resolve()
-        if sample_dir == root or not str(sample_dir).startswith(str(root) + "/"):
+        if sample_dir == root or not sample_dir.is_relative_to(root):
             return False
         if not sample_dir.is_dir():
             return False

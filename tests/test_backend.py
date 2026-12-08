@@ -253,6 +253,47 @@ def test_corpus_and_ground_truth_dataset_capture() -> None:
             corpus_after_del = client.get("/api/corpus").json()
             assert corpus_after_del["saved_count"] == 1
             assert corpus_after_del["custom_samples"] == []
+
+            # 5. Verify POST /api/dataset/{doc_id}/open restores a deleted job seamlessly
+            assert client.delete(f"/api/jobs/{job_id}").status_code == 200
+            assert client.get(f"/api/jobs/{job_id}").status_code == 404
+            r_reopen = client.post("/api/dataset/doc01/open")
+            assert r_reopen.status_code == 200, r_reopen.text
+            reopened = r_reopen.json()
+            assert reopened["job"]["status"] == "restored"
+            assert len(reopened["sample"]["blocks"]) == len(edited_blocks)
+
+            # 6. Verify manually added block on page 2 retains page_no=2 without drawing a 0x0 bbox
+            blocks_p2 = edited_blocks + [
+                {
+                    "self_ref": None,
+                    "merged_refs": [],
+                    "page_no": 2,
+                    "label": "text",
+                    "text": "Page 2 manually added remark.",
+                    "level": 1,
+                    "enumerated": False,
+                }
+            ]
+            upd_p2 = client.post(
+                f"/api/jobs/{reopened['job']['job_id']}/apply-blocks",
+                json={"blocks": blocks_p2},
+            ).json()
+            assert "Page 2 manually added remark." in upd_p2["outputs"]["accessible_html_by_page"].get("2", "")
+            assert all(
+                el["bbox"]["x1"] > el["bbox"]["x0"] and el["bbox"]["y1"] > el["bbox"]["y0"]
+                for el in upd_p2["elements"]
+            )
+
+            # 7. Verify prepare_dataset handles empty / missing dataset_dir cleanly
+            from training.prepare_dataset import build_training_dataset
+
+            empty_summary = build_training_dataset(
+                dataset_dir=tmp_path / "nonexistent_ds",
+                out_dir=tmp_path / "empty_run",
+            )
+            assert empty_summary["train_rows"] == 0
+            assert (tmp_path / "empty_run" / "train.jsonl").read_text(encoding="utf-8") == ""
         finally:
             app_module.service = orig_service
             app_module.dataset_store = orig_store

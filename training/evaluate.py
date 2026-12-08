@@ -14,20 +14,24 @@ from __future__ import annotations
 import difflib
 import json
 import re
+import sys
 import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
-from bs4 import BeautifulSoup
-from docling.datamodel.base_models import InputFormat
-from docling.datamodel.pipeline_options import VlmConvertOptions, VlmPipelineOptions
-from docling.datamodel.vlm_engine_options import MlxVlmEngineOptions, VlmEngineType
-from docling.document_converter import DocumentConverter, ImageFormatOption, PdfFormatOption
-
-from backend.converter import ResilientVlmPipeline
-
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from bs4 import BeautifulSoup  # noqa: E402
+from docling.datamodel.base_models import InputFormat  # noqa: E402
+from docling.datamodel.pipeline_options import VlmConvertOptions, VlmPipelineOptions  # noqa: E402
+from docling.datamodel.vlm_engine_options import MlxVlmEngineOptions, VlmEngineType  # noqa: E402
+from docling.document_converter import DocumentConverter, ImageFormatOption, PdfFormatOption  # noqa: E402
+
+from backend.converter import ResilientVlmPipeline  # noqa: E402
+
 DATASET_DIR = PROJECT_ROOT / "dataset"
 CORPUS_DIR = PROJECT_ROOT / "corpus"
 MODELS_DIR = PROJECT_ROOT / "models"

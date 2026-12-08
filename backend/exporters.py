@@ -320,6 +320,9 @@ def extract_layout_elements(doc: DoclingDocument) -> tuple[list[dict[str, Any]],
             norm_bbox = _normalize_bbox(prov.bbox, pw, ph)
             if norm_bbox is None:
                 continue
+            if norm_bbox["x1"] <= norm_bbox["x0"] or norm_bbox["y1"] <= norm_bbox["y0"]:
+                # Skip zero-area synthetic page-anchor provenance (e.g. manually added blocks)
+                continue
             elements.append(
                 {
                     "id": f"el-{idx}-{p_idx}",

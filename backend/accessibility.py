@@ -640,7 +640,7 @@ def describe_figure_with_ollama(
     }
 
     req = urllib.request.Request(
-        f"{OLLAMA_BASE_URL}/api/chat",
+        f"{_resolve_ollama_base_url()}/api/chat",
         data=json.dumps(body).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method="POST",

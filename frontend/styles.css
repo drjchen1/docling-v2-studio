@@ -30,7 +30,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root:not(:has(> head > meta[name="color-scheme"][content="light"])) {
     --bg: #0f1218;
     --surface: #171b24;
     --surface-alt: #202634;
@@ -60,7 +60,7 @@
   }
 }
 
-:root[data-theme="dark"] {
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
   color-scheme: dark;
   --bg: #0f1218;
   --surface: #171b24;
@@ -89,7 +89,7 @@
   --box-text: #94a3b8;
 }
 
-:root[data-theme="light"] {
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
   color-scheme: light;
 }
 
