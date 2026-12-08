@@ -68,12 +68,88 @@ _VISION_MODEL_HINTS = (
     "qwen3-vl",
     "qwen2.5vl",
     "qwen2-vl",
+    "glm-ocr",
+    "glmocr",
+    "paddleocr",
+    "ovisocr",
+    "got-ocr",
+    "olmocr",
+    "lightonocr",
+    "granite-vision",
+    "granite3.2-vision",
+    "gemma4",
+    "gemma3",
     "minicpm-v",
     "llava",
     "pixtral",
-    "granite3.2-vision",
-    "gemma3",
+    "internvl",
 )
+
+_PURE_OCR_MODEL_RE = re.compile(
+    r"(?:^|[-_:/])(?:glm-?ocr|paddleocr|ovisocr|got-?ocr|olmocr|dots[-_.]?ocr|lightonocr)\b",
+    re.IGNORECASE,
+)
+
+# Digest-keyed cache so POST /api/show is called at most once per pulled Ollama model version
+_OLLAMA_SHOW_CACHE: dict[str, set[str]] = {}
+
+
+def is_pure_ocr_model(model_name: str, family: str = "") -> bool:
+    """Return True for dedicated OCR decoders (e.g. glm-ocr) that use task prefixes rather than chat/JSON."""
+    return bool(_PURE_OCR_MODEL_RE.search(model_name or "") or _PURE_OCR_MODEL_RE.search(family or ""))
+
+
+def get_ollama_model_capabilities(
+    model_name: str,
+    *,
+    digest: str = "",
+    timeout: float = 1.8,
+) -> set[str]:
+    """Query Ollama /api/show for exact model capabilities ('vision', 'thinking', 'embedding', 'completion')."""
+    clean_name = (model_name or "").strip()
+    if not clean_name:
+        return set()
+    base_url = _resolve_ollama_base_url()
+    cache_key = f"{base_url}::{clean_name}::{digest}"
+    if cache_key in _OLLAMA_SHOW_CACHE:
+        return set(_OLLAMA_SHOW_CACHE[cache_key])
+    # Also check name-only cache entry when caller doesn't have digest (e.g. during inference)
+    name_prefix = f"{base_url}::{clean_name}::"
+    if not digest:
+        for k, cached in _OLLAMA_SHOW_CACHE.items():
+            if k.startswith(name_prefix):
+                return set(cached)
+
+    req = urllib.request.Request(
+        f"{base_url}/api/show",
+        data=json.dumps({"model": clean_name}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with _LOCAL_OPENER.open(req, timeout=timeout) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return set()
+
+    caps = {str(c).strip().lower() for c in (payload.get("capabilities") or []) if str(c).strip()}
+    model_info = payload.get("model_info") or {}
+    if isinstance(model_info, dict):
+        if any(".vision." in str(k).lower() or "mmproj" in str(k).lower() for k in model_info.keys()):
+            caps.add("vision")
+
+    if caps:
+        _OLLAMA_SHOW_CACHE[cache_key] = set(caps)
+    return caps
+
+
+def model_supports_thinking(model_name: str) -> bool:
+    """Return True only if the Ollama model supports the 'think' API parameter."""
+    caps = get_ollama_model_capabilities(model_name)
+    if caps:
+        return "thinking" in caps
+    low = (model_name or "").lower()
+    return any(h in low for h in ("qwen3", "deepseek-r1", "qwq", "cogito"))
 
 _CLICHE_ALT_PREFIX_RE = re.compile(
     r"^(?:an?\s+)?(?:image|picture|photo|photograph|graphic|screenshot|drawing|illustration)\s+(?:of|showing|depicting)\s+",
@@ -213,33 +289,54 @@ def detect_local_vision_models(timeout: float = 2.5) -> list[dict[str, Any]]:
     models: list[dict[str, Any]] = []
     for entry in payload.get("models") or []:
         name = str(entry.get("name") or "").strip()
-        low = name.lower()
-        families = [str(f).lower() for f in ((entry.get("details") or {}).get("families") or [])]
-        has_vision_family = any(
-            ("clip" in f or "vl" in f or "vision" in f or "mllama" in f or "qwen35" in f)
-            for f in families
-        )
-        if not name or not (has_vision_family or any(h in low for h in _VISION_MODEL_HINTS)):
+        if not name:
             continue
+        low = name.lower()
+        digest = str(entry.get("digest") or "")
+        details = entry.get("details") or {}
+        family = str(details.get("family") or "").lower()
+        families = [str(f).lower() for f in (details.get("families") or [])]
+        if family and family not in families:
+            families.append(family)
+
+        caps = get_ollama_model_capabilities(name, digest=digest)
+        has_vision_cap = "vision" in caps
+        has_vision_heuristic = any(
+            ("clip" in f or "vl" in f or "vision" in f or "mllama" in f or "qwen3" in f or "gemma4" in f or "ocr" in f)
+            for f in families
+        ) or any(h in low for h in _VISION_MODEL_HINTS)
+
+        # Trust explicit /api/show capabilities when available; fall back to heuristics otherwise
+        is_vision = has_vision_cap if caps else has_vision_heuristic
+        if not is_vision:
+            continue
+
+        pure_ocr = is_pure_ocr_model(name, family)
         size_bytes = int(entry.get("size") or 0)
         size_gb = round(size_bytes / (1024**3), 2) if size_bytes else None
-        # Prefer compact MLX / <= 4 GB models on 8 GB Macs
+
+        # Prefer compact MLX / <= 4.2 GB models on 8 GB Macs
         priority = 50
         if "qwen3.5:0.8b" in low:
             priority = 1
-        elif "qwen2.5vl:3b" in low or "qwen3-vl:4b" in low:
+        elif "glm-ocr" in low or pure_ocr:
             priority = 2
-        elif "qwen3.5:4b" in low:
+        elif "qwen2.5vl:3b" in low or "qwen3-vl:4b" in low or "granite-vision" in low:
             priority = 3
-        elif size_gb is not None and size_gb <= 4.2:
-            priority = 5
+        elif "qwen3.5:4b" in low or ("gemma4" in low and (size_gb is None or size_gb <= 4.8)):
+            priority = 4
+        elif size_gb is not None and size_gb <= 4.5:
+            priority = 6
+
         models.append(
             {
                 "id": name,
                 "name": name,
                 "size_gb": size_gb,
                 "priority": priority,
-                "recommended_8gb": bool(size_gb is None or size_gb <= 4.2),
+                "is_ocr_specialist": pure_ocr,
+                "capabilities": sorted(caps) if caps else ["vision"],
+                "recommended_8gb": bool(size_gb is None or size_gb <= 4.5),
             }
         )
 
@@ -623,7 +720,6 @@ def describe_figure_with_ollama(
     body: dict[str, Any] = {
         "model": model,
         "stream": False,
-        "think": False,
         "format": "json",
         "keep_alive": 0 if unload_after else "2m",
         "options": {
@@ -638,6 +734,8 @@ def describe_figure_with_ollama(
             }
         ],
     }
+    if model_supports_thinking(model):
+        body["think"] = False
 
     req = urllib.request.Request(
         f"{_resolve_ollama_base_url()}/api/chat",
@@ -721,8 +819,11 @@ def enrich_document_figures(
     resolved_model: str | None = None
     if mode == "vlm":
         available = detect_local_vision_models()
+        general_vlms = [m for m in available if not m.get("is_ocr_specialist")]
         if vlm_model and vlm_model != "auto":
             resolved_model = vlm_model
+        elif general_vlms:
+            resolved_model = general_vlms[0]["id"]
         elif available:
             resolved_model = available[0]["id"]
 

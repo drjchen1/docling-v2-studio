@@ -22,7 +22,13 @@ from docling_core.types.doc import DoclingDocument
 from docling_core.types.doc.common.reference import ProvenanceItem
 from docling_core.types.doc.document import PictureItem, TableItem
 
-from backend.accessibility import _LOCAL_OPENER, _resolve_ollama_base_url
+from backend.accessibility import (
+    _LOCAL_OPENER,
+    _resolve_ollama_base_url,
+    get_ollama_model_capabilities,
+    is_pure_ocr_model,
+    model_supports_thinking,
+)
 from backend.dataset import _union_prov
 from backend.exporters import (
     _label_name,
@@ -66,22 +72,32 @@ def detect_local_rag_models(timeout: float = 2.5) -> dict[str, list[dict[str, An
         if not name:
             continue
         low = name.lower()
+        digest = str(entry.get("digest") or "")
+        family = str((entry.get("details") or {}).get("family") or "").lower()
         size_bytes = int(entry.get("size") or 0)
         size_gb = round(size_bytes / (1024**3), 2) if size_bytes else None
 
-        if any(h in low for h in _EMBED_MODEL_HINTS):
+        caps = get_ollama_model_capabilities(name, digest=digest)
+        is_emb_cap = bool(caps and "embedding" in caps and "completion" not in caps)
+        if is_emb_cap or any(h in low for h in _EMBED_MODEL_HINTS):
             embed_models.append({"id": name, "name": name, "size_gb": size_gb})
             continue
 
-        # Rank 8 GB-friendly Qwen 3.5 MLX builds highest for STEM math Q&A
+        # Exclude non-conversational pure OCR decoders (e.g. glm-ocr) from Q&A / Study Generator models
+        if is_pure_ocr_model(name, family):
+            continue
+
+        # Rank 8 GB-friendly STEM models highest for Course Q&A & Study Generation
         priority = 50
         if "qwen3.5:4b" in low:
             priority = 1
-        elif "qwen3.5:0.8b" in low:
+        elif "gemma4" in low and (size_gb is None or size_gb <= 5.5):
             priority = 2
-        elif "qwen3" in low or "qwen2.5" in low:
+        elif "qwen3.5:0.8b" in low:
+            priority = 3
+        elif "qwen3" in low or "qwen2.5" in low or "gemma" in low:
             priority = 4
-        elif size_gb is not None and size_gb <= 5.0:
+        elif size_gb is not None and size_gb <= 5.2:
             priority = 6
         chat_models.append(
             {
@@ -857,10 +873,9 @@ class CourseRagStore:
         user_prompt = f"Course: {course['name']}\n\nIndexed Course Sources:\n{joined_context}\n\nQuestion: {clean_q}"
 
         base_url = _resolve_ollama_base_url()
-        body = {
+        body: dict[str, Any] = {
             "model": resolved_model,
             "stream": False,
-            "think": False,
             "keep_alive": 0,
             "options": {
                 "temperature": 0.15,
@@ -871,6 +886,8 @@ class CourseRagStore:
                 {"role": "user", "content": user_prompt},
             ],
         }
+        if model_supports_thinking(resolved_model):
+            body["think"] = False
         req = urllib.request.Request(
             f"{base_url}/api/chat",
             data=json.dumps(body).encode("utf-8"),

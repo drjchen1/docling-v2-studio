@@ -16,7 +16,12 @@ from typing import Any, Literal
 
 import marko
 
-from backend.accessibility import _LOCAL_OPENER, _resolve_ollama_base_url, latex_to_spoken_plain_text
+from backend.accessibility import (
+    _LOCAL_OPENER,
+    _resolve_ollama_base_url,
+    latex_to_spoken_plain_text,
+    model_supports_thinking,
+)
 from backend.exporters import _escape_latex, wrap_standalone_accessible_html
 from backend.publishers import _BARE_XML_AMP_RE, _EPUB_CSS, latex_to_mathml
 from backend.rag_store import CourseRagStore, detect_local_rag_models
@@ -362,10 +367,9 @@ def generate_course_study_artifact(
         f"Indexed Course Notes:\n{joined_context}"
     )
 
-    body = {
+    body: dict[str, Any] = {
         "model": resolved_model,
         "stream": False,
-        "think": False,
         "keep_alive": 0,
         "options": {
             "temperature": 0.25 if kind == "practice_problems" else 0.15,
@@ -376,6 +380,8 @@ def generate_course_study_artifact(
             {"role": "user", "content": user_prompt},
         ],
     }
+    if model_supports_thinking(resolved_model):
+        body["think"] = False
 
     req = urllib.request.Request(
         f"{_resolve_ollama_base_url()}/api/chat",

@@ -30,6 +30,7 @@ from backend.accessibility import (
     _LOCAL_OPENER,
     _resolve_ollama_base_url,
     detect_local_vision_models,
+    model_supports_thinking,
 )
 from backend.dataset import _union_prov
 from backend.exporters import (
@@ -62,11 +63,25 @@ def pick_best_crop_vlm(requested: str = "auto") -> str | None:
     # Benchmark on 8 GB Apple Silicon showed qwen3.5:0.8b-mlx runs ~8x faster (~3s/crop, 1.16 GB)
     # while outperforming 3B GGUF builds on handwritten radicals, exponents, and boxed fractions.
     ids = [m["id"] for m in available]
-    for preferred_sub in ("qwen3.5:0.8b", "qwen3.5:4b", "qwen3-vl:4b", "qwen2.5vl:3b"):
+    for preferred_sub in (
+        "qwen3.5:0.8b",
+        "glm-ocr",
+        "glmocr",
+        "qwen3.5:4b",
+        "gemma4",
+        "qwen3-vl:4b",
+        "granite-vision",
+        "qwen2.5vl:3b",
+    ):
         for mid in ids:
             if preferred_sub in mid.lower():
                 return mid
     return ids[0]
+
+
+def is_glm_ocr_model(model_name: str) -> bool:
+    """Return True if the chosen model is a GLM-OCR variant expecting strict task prefixes."""
+    return bool(re.search(r"glm-?ocr", (model_name or "").lower()))
 
 
 def detect_suspicious_blocks(doc: DoclingDocument) -> list[dict[str, Any]]:
@@ -240,6 +255,10 @@ def _clean_crop_transcription(raw: str, label: str) -> str:
     if fence_m:
         text = fence_m.group(1).strip()
 
+    # Strip echoed task prefixes (e.g. GLM-OCR prefixes) and runaway repetition tails
+    text = re.sub(r"^(?:formula|text|table)\s+recognition\s*:\s*", "", text, flags=re.IGNORECASE).strip()
+    text = re.sub(r"(.{4,40}?)\1{6,}[\s\S]*$", r"\1", text).strip()
+
     if label == "formula":
         text = _clean_latex_formula(text)
         # Strip accidental leading "LaTeX:" prefix
@@ -287,45 +306,56 @@ def transcribe_crop_with_ollama(
     crop_img.save(buf, format="PNG")
     b64 = base64.b64encode(buf.getvalue()).decode("ascii")
 
-    if label == "formula":
-        prompt = (
-            "Transcribe verbatim ONLY the handwritten mathematical expression visible in this cropped image into LaTeX.\n"
-            "Rules:\n"
-            "- Output ONLY the raw LaTeX expression (no $$ delimiters, no markdown fences, no commentary).\n"
-            "- Do NOT solve, simplify, evaluate integrals/derivatives, or fill in missing steps—copy the exact notation as written.\n"
-            "- Preserve every column and row of matrices (\\begin{bmatrix}...\\end{bmatrix}), integral/sum limits, "
-            "primes ('), square roots (\\sqrt{...}), and vector arrows (\\vec{x}, \\vec{0}).\n"
-            "- Use \\begin{aligned} ... \\end{aligned} only if multiple lines are visibly written in the image."
-        )
-    elif label in ("title", "section_header"):
-        prompt = (
-            "Transcribe verbatim ONLY the handwritten heading visible in this cropped image as a single plain line.\n"
-            "Rules:\n"
-            "- Output ONLY the heading text as written (no '#' markdown prefix, no commentary, no rewriting).\n"
-            "- Transcribe handwritten ampersands as '&' (never as ζ or \\xi).\n"
-            "- Wrap any inline mathematical symbols in $...$."
-        )
-    else:
-        prompt = (
-            "Transcribe verbatim ONLY the handwritten note text visible in this cropped image.\n"
-            "Rules:\n"
-            "- Output ONLY the transcribed text (no markdown fences, no explanations, no problem solving).\n"
-            "- Do NOT answer questions, simplify expressions, or complete unfinished equations—transcribe strictly what is on the page.\n"
-            "- Keep English words as plain text and wrap inline math expressions in $...$.\n"
-            "- Pay close attention to mathematical terms (e.g. Eigenvectors, Wronskian, Unstable manifold), "
-            "square roots (\\sqrt{...}), integrals (\\int), and parentheses '(' vs 'C'."
-        )
-
-    body: dict[str, Any] = {
-        "model": resolved_model,
-        "stream": False,
-        "think": False,
-        "keep_alive": 0 if unload_after else "2m",
-        "options": {
+    if is_glm_ocr_model(resolved_model):
+        # GLM-OCR is trained strictly on conditional task prefixes without a conversational system prompt
+        if label == "formula":
+            glm_prefix = "Formula Recognition:"
+        elif label == "table":
+            glm_prefix = "Table Recognition:"
+        else:
+            glm_prefix = "Text Recognition:"
+        messages: list[dict[str, Any]] = [
+            {
+                "role": "user",
+                "content": glm_prefix,
+                "images": [b64],
+            }
+        ]
+        options: dict[str, Any] = {
             "temperature": 0.0,
-            "num_predict": 420,
-        },
-        "messages": [
+            "num_predict": 380,
+            "repeat_penalty": 1.12,
+        }
+    else:
+        if label == "formula":
+            prompt = (
+                "Transcribe verbatim ONLY the handwritten mathematical expression visible in this cropped image into LaTeX.\n"
+                "Rules:\n"
+                "- Output ONLY the raw LaTeX expression (no $$ delimiters, no markdown fences, no commentary).\n"
+                "- Do NOT solve, simplify, evaluate integrals/derivatives, or fill in missing steps—copy the exact notation as written.\n"
+                "- Preserve every column and row of matrices (\\begin{bmatrix}...\\end{bmatrix}), integral/sum limits, "
+                "primes ('), square roots (\\sqrt{...}), and vector arrows (\\vec{x}, \\vec{0}).\n"
+                "- Use \\begin{aligned} ... \\end{aligned} only if multiple lines are visibly written in the image."
+            )
+        elif label in ("title", "section_header"):
+            prompt = (
+                "Transcribe verbatim ONLY the handwritten heading visible in this cropped image as a single plain line.\n"
+                "Rules:\n"
+                "- Output ONLY the heading text as written (no '#' markdown prefix, no commentary, no rewriting).\n"
+                "- Transcribe handwritten ampersands as '&' (never as ζ or \\xi).\n"
+                "- Wrap any inline mathematical symbols in $...$."
+            )
+        else:
+            prompt = (
+                "Transcribe verbatim ONLY the handwritten note text visible in this cropped image.\n"
+                "Rules:\n"
+                "- Output ONLY the transcribed text (no markdown fences, no explanations, no problem solving).\n"
+                "- Do NOT answer questions, simplify expressions, or complete unfinished equations—transcribe strictly what is on the page.\n"
+                "- Keep English words as plain text and wrap inline math expressions in $...$.\n"
+                "- Pay close attention to mathematical terms (e.g. Eigenvectors, Wronskian, Unstable manifold), "
+                "square roots (\\sqrt{...}), integrals (\\int), and parentheses '(' vs 'C'."
+            )
+        messages = [
             {
                 "role": "system",
                 "content": _CROP_OCR_SYSTEM_PROMPT,
@@ -335,8 +365,21 @@ def transcribe_crop_with_ollama(
                 "content": prompt,
                 "images": [b64],
             },
-        ],
+        ]
+        options = {
+            "temperature": 0.0,
+            "num_predict": 420,
+        }
+
+    body: dict[str, Any] = {
+        "model": resolved_model,
+        "stream": False,
+        "keep_alive": 0 if unload_after else "2m",
+        "options": options,
+        "messages": messages,
     }
+    if model_supports_thinking(resolved_model):
+        body["think"] = False
 
     req = urllib.request.Request(
         f"{_resolve_ollama_base_url()}/api/chat",

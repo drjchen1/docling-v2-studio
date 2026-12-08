@@ -734,35 +734,96 @@ def test_hybrid_crop_specialist_detection_cropping_and_routes() -> None:
         assert "Eigenvectors, General Solution & IVP" in md, md
         assert r"x\sqrt{1+x^2}" in md, md
 
-        # Verify transcribe_crop_with_ollama enforces think=False + strict non-solving OCR system prompt
+        # Verify /api/show capability discovery (glm-ocr, gemma4, non-vision, embed) & GLM-OCR task prefixes
         import io as _io
         import json as _json_mod
+        from backend import accessibility as a11y_mod
+        from backend.rag_store import detect_local_rag_models
 
-        captured_req_body: dict[str, object] = {}
+        a11y_mod._OLLAMA_SHOW_CACHE.clear()
+        captured_chat_bodies: list[dict[str, object]] = []
 
-        class _FakeOllamaCropResp:
+        class _FakeJsonResp:
+            def __init__(self, obj: dict[str, object]) -> None:
+                self._buf = _io.BytesIO(_json_mod.dumps(obj).encode("utf-8"))
+
+            def read(self) -> bytes:
+                return self._buf.read()
+
             def __enter__(self):
-                return _io.BytesIO(
-                    _json_mod.dumps({"message": {"content": "<think>ignore</think>\\int_0^1 x\\,dx ="}}).encode("utf-8")
-                )
+                return self
 
             def __exit__(self, *args):
                 return False
 
-        def _capture_open(req, timeout=None):
-            captured_req_body.update(_json_mod.loads(req.data.decode("utf-8")))
-            return _FakeOllamaCropResp()
+        fake_tags = {
+            "models": [
+                {"name": "glm-ocr:latest", "digest": "d1", "size": 1_000_000_000, "details": {"family": "glmocr"}},
+                {"name": "gemma4:e2b", "digest": "d2", "size": 2_400_000_000, "details": {"family": "gemma4"}},
+                {"name": "llama3.2:1b", "digest": "d3", "size": 1_200_000_000, "details": {"family": "llama"}},
+                {"name": "custom-embed:v1", "digest": "d4", "size": 300_000_000, "details": {"family": "bert"}},
+            ]
+        }
+        fake_shows = {
+            "glm-ocr:latest": {"capabilities": ["completion", "vision"]},
+            "gemma4:e2b": {"capabilities": ["completion", "vision"]},
+            "llama3.2:1b": {"capabilities": ["completion"]},
+            "custom-embed:v1": {"capabilities": ["embedding"]},
+            "qwen3.5:0.8b-mlx": {"capabilities": ["completion", "vision", "thinking"]},
+        }
 
-        with (
-            patch.object(crop_specialist, "pick_best_crop_vlm", return_value="qwen3.5:0.8b-mlx"),
-            patch.object(crop_specialist._LOCAL_OPENER, "open", side_effect=_capture_open),
-        ):
-            out_tex, used_m = crop_specialist.transcribe_crop_with_ollama(crop_im, label="formula", model="auto")
-        assert out_tex == r"\int_0^1 x\,dx =", out_tex
-        assert used_m == "qwen3.5:0.8b-mlx"
-        assert captured_req_body.get("think") is False
-        msgs = captured_req_body.get("messages") or []
-        assert msgs[0]["role"] == "system" and "Do NOT reason, explain, solve" in msgs[0]["content"]
+        def _fake_ollama_open(req, timeout=None):
+            url = req.full_url
+            if url.endswith("/api/tags"):
+                return _FakeJsonResp(fake_tags)
+            if url.endswith("/api/show"):
+                mname = _json_mod.loads(req.data.decode("utf-8"))["model"]
+                return _FakeJsonResp(fake_shows.get(mname, {}))
+            body_dict = _json_mod.loads(req.data.decode("utf-8"))
+            captured_chat_bodies.append(body_dict)
+            if "glm-ocr" in str(body_dict.get("model")):
+                return _FakeJsonResp({"message": {"content": "Formula Recognition: x^2 + y^2 = r^2"}})
+            return _FakeJsonResp({"message": {"content": "<think>ignore</think>\\int_0^1 x\\,dx ="}})
+
+        with patch.object(crop_specialist._LOCAL_OPENER, "open", side_effect=_fake_ollama_open):
+            vms = a11y_mod.detect_local_vision_models()
+            vm_ids = [m["id"] for m in vms]
+            assert "glm-ocr:latest" in vm_ids and "gemma4:e2b" in vm_ids, vm_ids
+            assert "llama3.2:1b" not in vm_ids and "custom-embed:v1" not in vm_ids, vm_ids
+            glm_entry = next(m for m in vms if m["id"] == "glm-ocr:latest")
+            assert glm_entry["is_ocr_specialist"] is True
+
+            rag_m = detect_local_rag_models()
+            chat_ids = [m["id"] for m in rag_m["chat_models"]]
+            emb_ids = [m["id"] for m in rag_m["embed_models"]]
+            assert "gemma4:e2b" in chat_ids and "llama3.2:1b" in chat_ids, chat_ids
+            assert "glm-ocr:latest" not in chat_ids, chat_ids
+            assert "custom-embed:v1" in emb_ids, emb_ids
+
+            # 1) Thinking VLM (qwen3.5): includes think=False + verbatim non-solving system prompt
+            out_tex, used_m = crop_specialist.transcribe_crop_with_ollama(
+                crop_im, label="formula", model="qwen3.5:0.8b-mlx"
+            )
+            assert out_tex == r"\int_0^1 x\,dx =", out_tex
+            assert used_m == "qwen3.5:0.8b-mlx"
+            qwen_body = captured_chat_bodies[-1]
+            assert qwen_body.get("think") is False
+            assert qwen_body["messages"][0]["role"] == "system"
+            assert "Do NOT reason, explain, solve" in qwen_body["messages"][0]["content"]
+
+            # 2) Pure OCR decoder (glm-ocr): sends bare "Formula Recognition:", no system msg, no 'think' key
+            glm_tex, glm_used = crop_specialist.transcribe_crop_with_ollama(
+                crop_im, label="formula", model="glm-ocr:latest"
+            )
+            assert glm_tex == "x^2 + y^2 = r^2", glm_tex
+            assert glm_used == "glm-ocr:latest"
+            glm_body = captured_chat_bodies[-1]
+            assert "think" not in glm_body, glm_body
+            assert len(glm_body["messages"]) == 1
+            assert glm_body["messages"][0]["role"] == "user"
+            assert glm_body["messages"][0]["content"] == "Formula Recognition:"
+            assert glm_body["options"]["repeat_penalty"] == 1.12
+        a11y_mod._OLLAMA_SHOW_CACHE.clear()
 
         # Also test FastAPI /reread-crop and /hybrid-refine routes end-to-end
         orig_service = app_module.service
