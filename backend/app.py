@@ -440,9 +440,18 @@ async def serve_corpus_doc(filename: str) -> FileResponse:
 
 @app.get("/api/corpus")
 async def get_corpus() -> dict[str, Any]:
+    corpus = dataset_store.load_corpus_manifest()
+    all_samples = dataset_store.list_samples()
+    manifest_ids = {c["id"] for c in corpus}
+    custom_samples = sorted(
+        (s for s in all_samples if s.get("doc_id") not in manifest_ids),
+        key=lambda s: str(s.get("updated_at") or ""),
+        reverse=True,
+    )
     return {
-        "corpus": dataset_store.load_corpus_manifest(),
-        "saved_count": len(dataset_store.list_samples()),
+        "corpus": corpus,
+        "custom_samples": custom_samples,
+        "saved_count": len(all_samples),
     }
 
 
@@ -508,6 +517,14 @@ async def get_dataset_sample(doc_id: str) -> JSONResponse:
     if sample is None:
         raise HTTPException(status_code=404, detail="Dataset sample not found.")
     return JSONResponse(content=sample)
+
+
+@app.delete("/api/dataset/{doc_id}")
+async def delete_dataset_sample(doc_id: str) -> dict[str, Any]:
+    deleted = await asyncio.to_thread(dataset_store.delete_sample, doc_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Dataset sample not found.")
+    return {"deleted": True, "doc_id": doc_id}
 
 
 @app.get("/api/dataset/{doc_id}/download/{variant}/{fmt}")

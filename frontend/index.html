@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Docling v2 Studio — Document Conversion Workbench</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d4ed8'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='system-ui,sans-serif' font-weight='700' font-size='28'%3ED2%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/styles.css?v=13">
+  <link rel="stylesheet" href="/static/styles.css?v=14">
   <script>
     window.MathJax = {
       tex: {
@@ -701,19 +701,29 @@
     </div>
   </dialog>
 
-  <!-- Native Modal Dialog: Handwriting Calibration Corpus -->
+  <!-- Native Modal Dialog: Training Corpus & Saved Ground Truth -->
   <dialog id="corpus-dialog" aria-labelledby="corpus-title" closedby="any">
     <div class="dialog-head">
-      <h1 id="corpus-title">Handwriting Calibration Corpus (10 Docs)</h1>
+      <h1 id="corpus-title">Training Corpus &amp; Saved Ground Truth</h1>
       <button type="button" class="btn btn-ghost btn-sm" data-close-dialog="corpus-dialog" aria-label="Close corpus dialog">Close</button>
     </div>
 
     <div class="dialog-body">
-      <p class="muted">
-        Copy each reference sheet by hand (including graphs), scan or photograph it, convert it here, then save your edits in the <strong>Ground Truth Editor</strong> tab.
-        <a href="/corpus" target="_blank" rel="noopener">Open full printable corpus index ↗</a>
-      </p>
-      <div id="corpus-list" class="history-list"></div>
+      <p id="corpus-summary-banner" class="info-box"></p>
+
+      <section aria-labelledby="custom-corpus-heading">
+        <h2 id="custom-corpus-heading" class="subheading">Custom Training &amp; Holdout Samples</h2>
+        <div id="custom-corpus-list" class="history-list"></div>
+      </section>
+
+      <section aria-labelledby="starter-corpus-heading">
+        <h2 id="starter-corpus-heading" class="subheading">Starter Calibration Sheets (10 Reference Docs)</h2>
+        <p class="muted" style="margin-bottom:0.55rem;">
+          Optional printable reference sheets covering math, tables &amp; graphs.
+          <a href="/corpus" target="_blank" rel="noopener">Open printable corpus index ↗</a>
+        </p>
+        <div id="corpus-list" class="history-list"></div>
+      </section>
     </div>
 
     <div class="dialog-foot">
@@ -768,6 +778,6 @@
 
   <div id="status-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
 
-  <script type="module" src="/static/app.js?v=13"></script>
+  <script type="module" src="/static/app.js?v=14"></script>
 </body>
 </html>

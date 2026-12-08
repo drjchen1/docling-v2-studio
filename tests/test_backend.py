@@ -230,6 +230,29 @@ def test_corpus_and_ground_truth_dataset_capture() -> None:
             r_corpus_after = client.get("/api/corpus")
             doc01_entry = next(c for c in r_corpus_after.json()["corpus"] if c["id"] == "doc01")
             assert doc01_entry["captured"] is True
+
+            # 4. Verify custom training sample tracking & deletion via /api/corpus and DELETE /api/dataset/{doc_id}
+            r_custom = client.post(
+                "/api/dataset/save",
+                json={
+                    "job_id": job_id,
+                    "doc_id": "custom_calc_01",
+                    "split": "train",
+                    "notes": "custom lecture scan",
+                    "blocks": edited_blocks,
+                },
+            )
+            assert r_custom.status_code == 200
+            corpus_with_custom = client.get("/api/corpus").json()
+            assert corpus_with_custom["saved_count"] == 2
+            assert any(s["doc_id"] == "custom_calc_01" for s in corpus_with_custom["custom_samples"])
+
+            r_del_custom = client.delete("/api/dataset/custom_calc_01")
+            assert r_del_custom.status_code == 200
+            assert client.get("/api/dataset/custom_calc_01").status_code == 404
+            corpus_after_del = client.get("/api/corpus").json()
+            assert corpus_after_del["saved_count"] == 1
+            assert corpus_after_del["custom_samples"] == []
         finally:
             app_module.service = orig_service
             app_module.dataset_store = orig_store

@@ -803,3 +803,18 @@ class DatasetStore:
         if not target.is_file():
             return None
         return target, media_type
+
+    def delete_sample(self, doc_id: str) -> bool:
+        """Delete a saved ground-truth sample directory from dataset/<doc_id>/."""
+        try:
+            safe_id = self._safe_doc_id(doc_id)
+        except ValueError:
+            return False
+        root = self.dataset_dir.resolve()
+        sample_dir = (self.dataset_dir / safe_id).resolve()
+        if sample_dir == root or not str(sample_dir).startswith(str(root) + "/"):
+            return False
+        if not sample_dir.is_dir():
+            return False
+        shutil.rmtree(sample_dir)
+        return True

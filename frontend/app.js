@@ -6,6 +6,7 @@
 const state = {
   info: null,
   corpus: [],
+  customSamples: [],
   stagedFile: null,
   stagedPreviewUrl: null,
   job: null,
@@ -152,6 +153,8 @@ const el = {
   historyList: document.getElementById('history-list'),
 
   corpusDialog: document.getElementById('corpus-dialog'),
+  corpusSummaryBanner: document.getElementById('corpus-summary-banner'),
+  customCorpusList: document.getElementById('custom-corpus-list'),
   corpusList: document.getElementById('corpus-list'),
 
   editorEmpty: document.getElementById('editor-empty'),
@@ -1461,37 +1464,164 @@ const BLOCK_LABELS = [
   ['table', 'Table'],
 ];
 
+function makeRemoveSampleButton(docId, displayLabel) {
+  const rmBtn = document.createElement('button');
+  rmBtn.type = 'button';
+  rmBtn.className = 'btn btn-ghost btn-sm';
+  rmBtn.textContent = 'Remove';
+  rmBtn.setAttribute('aria-label', `Remove saved training sample ${displayLabel}`);
+  let armTimer = null;
+  rmBtn.addEventListener('click', async () => {
+    if (rmBtn.dataset.armed !== 'true') {
+      rmBtn.dataset.armed = 'true';
+      rmBtn.textContent = 'Confirm?';
+      clearTimeout(armTimer);
+      armTimer = setTimeout(() => {
+        delete rmBtn.dataset.armed;
+        rmBtn.textContent = 'Remove';
+      }, 3500);
+      return;
+    }
+    clearTimeout(armTimer);
+    rmBtn.disabled = true;
+    clearError();
+    try {
+      const res = await fetch(`/api/dataset/${encodeURIComponent(docId)}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await refreshCorpus();
+      announce(`Removed saved training sample ${docId}.`);
+    } catch (err) {
+      showError(`Could not remove training sample: ${err.message}`);
+      rmBtn.disabled = false;
+      delete rmBtn.dataset.armed;
+      rmBtn.textContent = 'Remove';
+    }
+  });
+  return rmBtn;
+}
+
 async function refreshCorpus() {
   try {
     const res = await fetch('/api/corpus');
     if (!res.ok) return;
     const data = await res.json();
     state.corpus = data.corpus || [];
+    state.customSamples = data.custom_samples || [];
     const total = state.corpus.length || 10;
     const captured = state.corpus.filter((c) => c.captured).length;
-    el.corpusCount.textContent = `${captured}/${total}`;
+    const customCount = state.customSamples.length;
+    el.corpusCount.textContent = customCount > 0 ? `${captured}/${total} + ${customCount}` : `${captured}/${total}`;
+
+    if (el.corpusSummaryBanner) {
+      const allSaved = [
+        ...state.corpus.filter((c) => c.captured).map((c) => c.saved_summary),
+        ...state.customSamples,
+      ].filter(Boolean);
+      const trainDocs = allSaved.filter((s) => (s.split || 'train') === 'train');
+      const holdoutDocs = allSaved.filter((s) => s.split === 'holdout');
+      const trainPages = trainDocs.reduce((acc, s) => acc + (s.page_count || 1), 0);
+      el.corpusSummaryBanner.textContent =
+        `Total saved for LoRA training: ${allSaved.length} document(s) — ` +
+        `${trainDocs.length} Train (${trainPages} page${trainPages === 1 ? '' : 's'}) · ` +
+        `${holdoutDocs.length} Holdout Test.`;
+    }
 
     // Populate Corpus ID selector inside Ground Truth Editor
     const prevVal = el.gtDocSelect.value;
     el.gtDocSelect.replaceChildren();
+    const refGroup = document.createElement('optgroup');
+    refGroup.label = 'Starter Calibration Sheets';
     for (const item of state.corpus) {
       const opt = document.createElement('option');
       opt.value = item.id;
       const mark = item.captured ? '✓ ' : '';
       const splitTag = item.split === 'holdout' ? 'Holdout' : 'Train';
       opt.textContent = `${mark}${item.id} (${splitTag}) — ${item.title}`;
-      el.gtDocSelect.appendChild(opt);
+      refGroup.appendChild(opt);
     }
+    el.gtDocSelect.appendChild(refGroup);
+
+    if (state.customSamples.length > 0) {
+      const customGroup = document.createElement('optgroup');
+      customGroup.label = 'Saved Custom Samples';
+      for (const s of state.customSamples) {
+        const opt = document.createElement('option');
+        opt.value = s.doc_id;
+        const splitTag = s.split === 'holdout' ? 'Holdout' : 'Train';
+        opt.textContent = `✓ ${s.doc_id} (${splitTag}) — ${s.source_filename || 'Custom note'}`;
+        customGroup.appendChild(opt);
+      }
+      el.gtDocSelect.appendChild(customGroup);
+    }
+
     const customOpt = document.createElement('option');
     customOpt.value = '__custom__';
-    customOpt.textContent = 'Custom document ID…';
+    customOpt.textContent = '+ New custom document ID…';
     el.gtDocSelect.appendChild(customOpt);
     if (prevVal && Array.from(el.gtDocSelect.options).some((o) => o.value === prevVal)) {
       el.gtDocSelect.value = prevVal;
     }
     syncCorpusSelectionUI();
 
-    // Populate Corpus modal dialog
+    // Populate Custom Samples list inside Corpus modal
+    if (el.customCorpusList) {
+      el.customCorpusList.replaceChildren();
+      if (!state.customSamples.length) {
+        const emptyP = document.createElement('p');
+        emptyP.className = 'muted';
+        emptyP.textContent =
+          'No custom samples saved yet. In Ground Truth Editor, choose "+ New custom document ID…" and click Save Ground Truth.';
+        el.customCorpusList.appendChild(emptyP);
+      } else {
+        for (const s of state.customSamples) {
+          const row = document.createElement('div');
+          row.className = 'history-item';
+
+          const info = document.createElement('div');
+          info.className = 'history-item-info';
+          const title = document.createElement('div');
+          title.className = 'history-item-title';
+          title.textContent = `${s.doc_id} · ${s.source_filename || 'Custom Note'}`;
+          const meta = document.createElement('div');
+          meta.className = 'history-item-meta';
+          const splitStr = s.split === 'holdout' ? 'Holdout Test' : 'Train';
+          const simPct = Math.round((s.metrics?.markdown_similarity || 0) * 100);
+          const notesPart = s.notes ? ` · "${s.notes}"` : '';
+          meta.textContent = `${splitStr} · ${s.page_count || 1}p · ${simPct}% raw match${notesPart}`;
+          info.append(title, meta);
+
+          const actions = document.createElement('div');
+          actions.className = 'history-item-actions';
+
+          const editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'btn btn-primary btn-sm';
+          editBtn.textContent = 'Edit GT';
+          editBtn.addEventListener('click', async () => {
+            await openSavedGroundTruth(s.doc_id);
+          });
+
+          const dlJson = document.createElement('a');
+          dlJson.href = `/api/dataset/${encodeURIComponent(s.doc_id)}/download/corrected/json`;
+          dlJson.className = 'btn btn-ghost btn-sm';
+          dlJson.textContent = 'JSON';
+          dlJson.download = '';
+
+          const dlHtml = document.createElement('a');
+          dlHtml.href = `/api/dataset/${encodeURIComponent(s.doc_id)}/download/corrected/html`;
+          dlHtml.className = 'btn btn-ghost btn-sm';
+          dlHtml.textContent = 'HTML';
+          dlHtml.download = '';
+
+          const rmBtn = makeRemoveSampleButton(s.doc_id, s.doc_id);
+          actions.append(editBtn, dlJson, dlHtml, rmBtn);
+          row.append(info, actions);
+          el.customCorpusList.appendChild(row);
+        }
+      }
+    }
+
+    // Populate Starter Reference Corpus list inside Corpus modal
     el.corpusList.replaceChildren();
     for (const item of state.corpus) {
       const row = document.createElement('div');
@@ -1545,6 +1675,8 @@ async function refreshCorpus() {
         dlHtml.textContent = 'HTML';
         dlHtml.download = '';
         actions.appendChild(dlHtml);
+
+        actions.appendChild(makeRemoveSampleButton(item.id, item.id.toUpperCase()));
       }
 
       row.append(info, actions);
@@ -1558,9 +1690,14 @@ async function refreshCorpus() {
 function syncCorpusSelectionUI() {
   const val = el.gtDocSelect.value;
   el.gtCustomIdWrap.hidden = val !== '__custom__';
-  const found = state.corpus.find((c) => c.id === val);
-  if (found) {
-    el.gtSplitSelect.value = found.split;
+  const foundRef = state.corpus.find((c) => c.id === val);
+  if (foundRef) {
+    el.gtSplitSelect.value = foundRef.split;
+    return;
+  }
+  const foundCustom = state.customSamples.find((s) => s.doc_id === val);
+  if (foundCustom?.split) {
+    el.gtSplitSelect.value = foundCustom.split;
   }
 }
 
@@ -2163,7 +2300,12 @@ async function saveGroundTruth() {
     el.gtSaveStatus.append(msg, links);
     el.gtSaveStatus.hidden = false;
 
-    refreshCorpus();
+    await refreshCorpus();
+    if (Array.from(el.gtDocSelect.options).some((o) => o.value === data.meta.doc_id)) {
+      el.gtDocSelect.value = data.meta.doc_id;
+      el.gtCustomId.value = '';
+      syncCorpusSelectionUI();
+    }
     announce(`Saved ground truth for ${data.meta.doc_id}.`);
   } catch (err) {
     showError(`Save ground truth failed: ${err.message}`);
