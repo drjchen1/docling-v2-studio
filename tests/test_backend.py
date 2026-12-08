@@ -132,6 +132,47 @@ def test_converter_config_builds_all_pipelines() -> None:
             conv, engine = svc._build_converter(cfg)
             assert conv is not None
             assert engine == "mlx-4bit"
+        if (models_dir / "local--granite-docling-v2-500m-personal-mlx" / "config.json").is_file():
+            cfg = ConversionConfig(
+                pipeline="granite_docling_v2_500m_personal_mlx",
+                do_picture_classification=True,
+            )
+            conv, engine = svc._build_converter(cfg)
+            assert conv is not None
+            assert engine == "mlx-personal-lora"
+            # Ensure auxiliary stages keep artifacts_path=None while VLM stage gets vlm_artifacts_path=models_dir
+            from docling.datamodel.base_models import InputFormat
+
+            pdf_opt = conv.format_to_options[InputFormat.PDF].pipeline_options
+            assert pdf_opt.artifacts_path is None
+            assert getattr(pdf_opt, "vlm_artifacts_path", None) == models_dir
+
+        # Also unit-test ResilientVlmPipeline scoping directly without network downloads
+        from unittest.mock import patch
+        from backend.converter import LocalVlmPipelineOptions, ResilientVlmPipeline
+
+        seen_paths: dict[str, object] = {}
+
+        def _fake_pic_cls(self_cls, enabled, artifacts_path, options, accelerator_options, enable_remote_services=False):
+            seen_paths["classifier_artifacts_path"] = artifacts_path
+            self_cls.enabled = False
+
+        def _fake_vlm_stage(self_vlm, enabled, enable_remote_services, artifacts_path, options, accelerator_options):
+            seen_paths["vlm_artifacts_path"] = artifacts_path
+            self_vlm.enabled = False
+
+        with (
+            patch("docling.pipeline.base_pipeline.DocumentPictureClassifier.__init__", _fake_pic_cls),
+            patch("docling.pipeline.vlm_pipeline.VlmConvertModel.__init__", _fake_vlm_stage),
+        ):
+            opts = LocalVlmPipelineOptions(
+                vlm_artifacts_path=Path(tmp),
+                do_picture_classification=True,
+            )
+            pipe = ResilientVlmPipeline(opts)
+            assert seen_paths["classifier_artifacts_path"] is None
+            assert seen_paths["vlm_artifacts_path"] == Path(tmp)
+            assert pipe.artifacts_path is None
 
 
 def test_corpus_and_ground_truth_dataset_capture() -> None:

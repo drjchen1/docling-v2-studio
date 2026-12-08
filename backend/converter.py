@@ -16,6 +16,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+# Prefer standard HTTPS over hf_xet CAS before importing docling / huggingface_hub
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+
 import docling
 import pypdfium2 as pdfium
 from PIL import Image
@@ -176,9 +179,28 @@ def sanitize_doclang_xml(raw_text: str) -> str | None:
     return repaired
 
 
+class LocalVlmPipelineOptions(VlmPipelineOptions):
+    """VlmPipelineOptions that scopes a local model directory strictly to the VLM stage,
+    leaving auxiliary enrichment stages (e.g. DocumentPictureClassifier) free to use the HF cache."""
+
+    vlm_artifacts_path: Path | None = None
+
+
 class ResilientVlmPipeline(VlmPipeline):
-    """VlmPipeline subclass that repairs unescaped LaTeX (&, <, >) in DocLang XML
-    instead of silently dropping pages when matrices or inequalities appear."""
+    """VlmPipeline subclass that scopes vlm_artifacts_path to VlmConvertModel and repairs
+    unescaped LaTeX (&, <, >) in DocLang XML instead of silently dropping pages."""
+
+    def _initialize_new_runtime_system(self, pipeline_options: VlmPipelineOptions) -> None:
+        local_vlm_dir = getattr(pipeline_options, "vlm_artifacts_path", None)
+        if local_vlm_dir is None:
+            super()._initialize_new_runtime_system(pipeline_options)
+            return
+        saved = self.artifacts_path
+        self.artifacts_path = Path(local_vlm_dir).expanduser()
+        try:
+            super()._initialize_new_runtime_system(pipeline_options)
+        finally:
+            self.artifacts_path = saved
 
     def _doclang_page_document(self, conv_res: Any, page: Any, predicted_text: str) -> DoclingDocument:
         fragment = self._extract_doclang_fragment(predicted_text)
@@ -497,9 +519,9 @@ class DoclingStudioService:
                 }
             vlm_opts.model_spec = spec
 
-            vlm_pipeline_opts = VlmPipelineOptions(
+            vlm_pipeline_opts = LocalVlmPipelineOptions(
                 vlm_options=vlm_opts,
-                artifacts_path=self.models_dir,
+                vlm_artifacts_path=self.models_dir,
                 generate_page_images=True,
                 generate_picture_images=True,
                 do_picture_classification=config.do_picture_classification,
@@ -544,9 +566,9 @@ class DoclingStudioService:
                 }
             vlm_opts.model_spec = spec
 
-            vlm_pipeline_opts = VlmPipelineOptions(
+            vlm_pipeline_opts = LocalVlmPipelineOptions(
                 vlm_options=vlm_opts,
-                artifacts_path=self.models_dir,
+                vlm_artifacts_path=self.models_dir,
                 generate_page_images=True,
                 generate_picture_images=True,
                 do_picture_classification=config.do_picture_classification,

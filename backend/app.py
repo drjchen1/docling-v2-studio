@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import sys
 from pathlib import Path
@@ -16,6 +17,8 @@ from pydantic import BaseModel
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
+# Prefer standard HTTPS over hf_xet CAS (avoids 3-minute xethub proxy/firewall hangs on macOS)
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 
 from backend.accessibility import detect_broken_ollama_models, detect_local_vision_models  # noqa: E402
 from backend.converter import (  # noqa: E402
