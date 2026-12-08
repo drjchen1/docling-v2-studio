@@ -1092,6 +1092,7 @@ class DoclingStudioService:
             label=label,
             model=model,
             unload_after=True,
+            raise_on_error=True,
         )
         if text is None:
             raise RuntimeError(

@@ -90,8 +90,9 @@ _PURE_OCR_MODEL_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Digest-keyed cache so POST /api/show is called at most once per pulled Ollama model version
-_OLLAMA_SHOW_CACHE: dict[str, set[str]] = {}
+# Digest-keyed cache so POST /api/show is called at most once per pulled Ollama model version:
+# maps cache_key -> (capabilities_set, broken_error_or_None)
+_OLLAMA_SHOW_CACHE: dict[str, tuple[set[str], str | None]] = {}
 
 
 def is_pure_ocr_model(model_name: str, family: str = "") -> bool:
@@ -99,26 +100,53 @@ def is_pure_ocr_model(model_name: str, family: str = "") -> bool:
     return bool(_PURE_OCR_MODEL_RE.search(model_name or "") or _PURE_OCR_MODEL_RE.search(family or ""))
 
 
-def get_ollama_model_capabilities(
+def format_ollama_http_error(model_name: str, status_code: int, raw_body: str) -> str:
+    """Turn raw Ollama HTTP error payloads into clear, actionable messages for Studio users."""
+    err_text = (raw_body or "").strip()
+    if err_text:
+        try:
+            parsed = json.loads(err_text)
+            if isinstance(parsed, dict) and parsed.get("error"):
+                err_text = str(parsed["error"]).strip()
+        except Exception:
+            pass
+    low_err = err_text.lower()
+    if (
+        "unsupported file type [123 34" in low_err
+        or ("mmproj" in low_err and "unsupported file type" in low_err)
+        or ("read gguf metadata" in low_err and "[123 34" in low_err)
+    ):
+        return (
+            f"Ollama model '{model_name}' failed to load (HTTP {status_code}): invalid vision projector (mmproj) "
+            "in the pulled hf.co manifest (Hugging Face attached a non-GGUF signature/JSON file instead of "
+            "mmproj-*.gguf). Import with a local Modelfile pairing both .gguf files, or choose another vision model."
+        )
+    if err_text:
+        return f"Ollama model '{model_name}' failed (HTTP {status_code}): {err_text}"
+    return f"Ollama model '{model_name}' failed with HTTP {status_code}."
+
+
+def probe_ollama_model(
     model_name: str,
     *,
     digest: str = "",
     timeout: float = 1.8,
-) -> set[str]:
-    """Query Ollama /api/show for exact model capabilities ('vision', 'thinking', 'embedding', 'completion')."""
+) -> tuple[set[str], str | None]:
+    """Query Ollama /api/show for (capabilities, broken_error). Caches per model digest."""
     clean_name = (model_name or "").strip()
     if not clean_name:
-        return set()
+        return set(), None
     base_url = _resolve_ollama_base_url()
     cache_key = f"{base_url}::{clean_name}::{digest}"
     if cache_key in _OLLAMA_SHOW_CACHE:
-        return set(_OLLAMA_SHOW_CACHE[cache_key])
+        caps, err = _OLLAMA_SHOW_CACHE[cache_key]
+        return set(caps), err
     # Also check name-only cache entry when caller doesn't have digest (e.g. during inference)
     name_prefix = f"{base_url}::{clean_name}::"
     if not digest:
-        for k, cached in _OLLAMA_SHOW_CACHE.items():
+        for k, (cached_caps, cached_err) in _OLLAMA_SHOW_CACHE.items():
             if k.startswith(name_prefix):
-                return set(cached)
+                return set(cached_caps), cached_err
 
     req = urllib.request.Request(
         f"{base_url}/api/show",
@@ -129,8 +157,20 @@ def get_ollama_model_capabilities(
     try:
         with _LOCAL_OPENER.open(req, timeout=timeout) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return set(), None
+        err_body = ""
+        try:
+            err_body = exc.read().decode("utf-8", errors="replace")
+        except Exception:
+            pass
+        err_msg = format_ollama_http_error(clean_name, exc.code, err_body)
+        if digest:
+            _OLLAMA_SHOW_CACHE[cache_key] = (set(), err_msg)
+        return set(), err_msg
     except Exception:
-        return set()
+        return set(), None
 
     caps = {str(c).strip().lower() for c in (payload.get("capabilities") or []) if str(c).strip()}
     model_info = payload.get("model_info") or {}
@@ -139,7 +179,18 @@ def get_ollama_model_capabilities(
             caps.add("vision")
 
     if caps:
-        _OLLAMA_SHOW_CACHE[cache_key] = set(caps)
+        _OLLAMA_SHOW_CACHE[cache_key] = (set(caps), None)
+    return caps, None
+
+
+def get_ollama_model_capabilities(
+    model_name: str,
+    *,
+    digest: str = "",
+    timeout: float = 1.8,
+) -> set[str]:
+    """Query Ollama /api/show for exact model capabilities ('vision', 'thinking', 'embedding', 'completion')."""
+    caps, _ = probe_ollama_model(model_name, digest=digest, timeout=timeout)
     return caps
 
 
@@ -299,7 +350,10 @@ def detect_local_vision_models(timeout: float = 2.5) -> list[dict[str, Any]]:
         if family and family not in families:
             families.append(family)
 
-        caps = get_ollama_model_capabilities(name, digest=digest)
+        caps, probe_err = probe_ollama_model(name, digest=digest)
+        if probe_err:
+            # Skip corrupt/incompatible Ollama manifests so Auto and healthy dropdowns never select them
+            continue
         has_vision_cap = "vision" in caps
         has_vision_heuristic = any(
             ("clip" in f or "vl" in f or "vision" in f or "mllama" in f or "qwen3" in f or "gemma4" in f or "ocr" in f)
@@ -344,6 +398,38 @@ def detect_local_vision_models(timeout: float = 2.5) -> list[dict[str, Any]]:
     for m in models:
         m.pop("priority", None)
     return models
+
+
+def detect_broken_ollama_models(timeout: float = 2.5) -> list[dict[str, Any]]:
+    """Return local Ollama models whose /api/show metadata check failed (e.g. corrupt hf.co mmproj manifest)."""
+    base_url = _resolve_ollama_base_url()
+    req = urllib.request.Request(f"{base_url}/api/tags", method="GET")
+    try:
+        with _LOCAL_OPENER.open(req, timeout=timeout) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return []
+
+    broken: list[dict[str, Any]] = []
+    for entry in payload.get("models") or []:
+        name = str(entry.get("name") or "").strip()
+        if not name:
+            continue
+        digest = str(entry.get("digest") or "")
+        _, probe_err = probe_ollama_model(name, digest=digest)
+        if not probe_err:
+            continue
+        size_bytes = int(entry.get("size") or 0)
+        size_gb = round(size_bytes / (1024**3), 2) if size_bytes else None
+        broken.append(
+            {
+                "id": name,
+                "name": name,
+                "size_gb": size_gb,
+                "error": probe_err,
+            }
+        )
+    return broken
 
 
 def _iter_semantic_stream(doc: DoclingDocument) -> list[dict[str, Any]]:

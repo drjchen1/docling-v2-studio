@@ -25,9 +25,9 @@ from docling_core.types.doc.document import PictureItem, TableItem
 from backend.accessibility import (
     _LOCAL_OPENER,
     _resolve_ollama_base_url,
-    get_ollama_model_capabilities,
     is_pure_ocr_model,
     model_supports_thinking,
+    probe_ollama_model,
 )
 from backend.dataset import _union_prov
 from backend.exporters import (
@@ -77,7 +77,9 @@ def detect_local_rag_models(timeout: float = 2.5) -> dict[str, list[dict[str, An
         size_bytes = int(entry.get("size") or 0)
         size_gb = round(size_bytes / (1024**3), 2) if size_bytes else None
 
-        caps = get_ollama_model_capabilities(name, digest=digest)
+        caps, probe_err = probe_ollama_model(name, digest=digest)
+        if probe_err:
+            continue
         is_emb_cap = bool(caps and "embedding" in caps and "completion" not in caps)
         if is_emb_cap or any(h in low for h in _EMBED_MODEL_HINTS):
             embed_models.append({"id": name, "name": name, "size_gb": size_gb})

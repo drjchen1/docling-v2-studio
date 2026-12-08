@@ -30,6 +30,7 @@ from backend.accessibility import (
     _LOCAL_OPENER,
     _resolve_ollama_base_url,
     detect_local_vision_models,
+    format_ollama_http_error,
     model_supports_thinking,
 )
 from backend.dataset import _union_prov
@@ -295,11 +296,16 @@ def transcribe_crop_with_ollama(
     label: str,
     model: str = "auto",
     unload_after: bool = True,
-    timeout: float = 55.0,
+    timeout: float = 90.0,
+    raise_on_error: bool = False,
 ) -> tuple[str | None, str | None]:
     """Run a local Ollama vision model on a tight cropped block image. Returns (cleaned_text, model_used)."""
     resolved_model = pick_best_crop_vlm(model)
     if not resolved_model:
+        if raise_on_error:
+            raise RuntimeError(
+                "No healthy local Ollama vision model is available. Ensure Ollama is running with a working vision model."
+            )
         return None, None
 
     buf = BytesIO()
@@ -390,12 +396,43 @@ def transcribe_crop_with_ollama(
     try:
         with _LOCAL_OPENER.open(req, timeout=timeout) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError):
+    except urllib.error.HTTPError as exc:
+        err_body = ""
+        try:
+            err_body = exc.read().decode("utf-8", errors="replace")
+        except Exception:
+            pass
+        if raise_on_error:
+            raise RuntimeError(format_ollama_http_error(resolved_model, exc.code, err_body)) from exc
+        return None, resolved_model
+    except TimeoutError as exc:
+        if raise_on_error:
+            raise RuntimeError(
+                f"Ollama model '{resolved_model}' timed out after {int(timeout)}s while reading this crop."
+            ) from exc
+        return None, resolved_model
+    except (urllib.error.URLError, json.JSONDecodeError, OSError) as exc:
+        if raise_on_error:
+            reason = getattr(exc, "reason", exc)
+            if isinstance(reason, TimeoutError):
+                raise RuntimeError(
+                    f"Ollama model '{resolved_model}' timed out after {int(timeout)}s while reading this crop."
+                ) from exc
+            raise RuntimeError(
+                f"Could not reach local Ollama for '{resolved_model}' ({reason}). Ensure Ollama is running."
+            ) from exc
+        return None, resolved_model
+
+    if isinstance(raw, dict) and raw.get("error"):
+        if raise_on_error:
+            raise RuntimeError(format_ollama_http_error(resolved_model, 500, json.dumps(raw)))
         return None, resolved_model
 
     content = str((raw.get("message") or {}).get("content") or "")
     cleaned = _clean_crop_transcription(content, label)
     if not cleaned:
+        if raise_on_error:
+            raise RuntimeError(f"Ollama model '{resolved_model}' returned an empty transcription for this crop.")
         return None, resolved_model
     return cleaned, resolved_model
 

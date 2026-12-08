@@ -464,8 +464,9 @@ async function loadRuntimeInfo({ silent = false } = {}) {
     if (prevPipe && Array.from(el.pipelineSelect.options).some((o) => o.value === prevPipe)) {
       el.pipelineSelect.value = prevPipe;
     }
-    populateVisionModelSelects(vms);
-    populateRagModelSelect(chatModels);
+    const brokenModels = info.broken_ollama_models || [];
+    populateVisionModelSelects(vms, brokenModels);
+    populateRagModelSelect(chatModels, brokenModels);
     populateMcpConfigSnippet(info.mcp_server);
     updatePipelineOptionsVisibility();
     if (state.job && prevVlmCount !== vms.length) {
@@ -486,7 +487,18 @@ async function refreshVisionModelsIfEmpty() {
   await loadRuntimeInfo({ silent: true });
 }
 
-function populateVisionModelSelects(visionModels) {
+function appendBrokenModelOptions(sel, brokenModels) {
+  for (const bm of brokenModels) {
+    const opt = document.createElement('option');
+    opt.value = bm.id;
+    opt.disabled = true;
+    opt.textContent = `${bm.name} · Broken in Ollama (invalid manifest)`;
+    if (bm.error) opt.title = bm.error;
+    sel.appendChild(opt);
+  }
+}
+
+function populateVisionModelSelects(visionModels, brokenModels = []) {
   const generalFigureVlms = visionModels.filter((m) => !m.is_ocr_specialist);
   const figurePool = generalFigureVlms.length > 0 ? generalFigureVlms : visionModels;
 
@@ -514,7 +526,8 @@ function populateVisionModelSelects(visionModels) {
         opt.textContent = `${vm.name}${sizeLabel}${roleTag}`;
         sel.appendChild(opt);
       }
-      if (prevVal && Array.from(sel.options).some((o) => o.value === prevVal)) {
+      appendBrokenModelOptions(sel, brokenModels);
+      if (prevVal && Array.from(sel.options).some((o) => !o.disabled && o.value === prevVal)) {
         sel.value = prevVal;
       }
     } else {
@@ -522,11 +535,12 @@ function populateVisionModelSelects(visionModels) {
       ctxOpt.value = '__context__';
       ctxOpt.textContent = 'Unavailable (No local Ollama VLM found)';
       sel.appendChild(ctxOpt);
+      appendBrokenModelOptions(sel, brokenModels);
     }
   }
 }
 
-function populateRagModelSelect(chatModels) {
+function populateRagModelSelect(chatModels, brokenModels = []) {
   if (!el.courseQaModel) return;
   const prev = el.courseQaModel.value;
   el.courseQaModel.replaceChildren();
@@ -542,7 +556,8 @@ function populateRagModelSelect(chatModels) {
       opt.textContent = `${m.name}${sizeStr}`;
       el.courseQaModel.appendChild(opt);
     }
-    if (prev && Array.from(el.courseQaModel.options).some((o) => o.value === prev)) {
+    appendBrokenModelOptions(el.courseQaModel, brokenModels);
+    if (prev && Array.from(el.courseQaModel.options).some((o) => !o.disabled && o.value === prev)) {
       el.courseQaModel.value = prev;
     }
   } else {
@@ -550,6 +565,7 @@ function populateRagModelSelect(chatModels) {
     fallbackOpt.value = 'auto';
     fallbackOpt.textContent = 'Retrieval Excerpts Only (No Ollama LLM)';
     el.courseQaModel.appendChild(fallbackOpt);
+    appendBrokenModelOptions(el.courseQaModel, brokenModels);
   }
 }
 

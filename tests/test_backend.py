@@ -762,6 +762,12 @@ def test_hybrid_crop_specialist_detection_cropping_and_routes() -> None:
                 {"name": "gemma4:e2b", "digest": "d2", "size": 2_400_000_000, "details": {"family": "gemma4"}},
                 {"name": "llama3.2:1b", "digest": "d3", "size": 1_200_000_000, "details": {"family": "llama"}},
                 {"name": "custom-embed:v1", "digest": "d4", "size": 300_000_000, "details": {"family": "bert"}},
+                {
+                    "name": "hf.co/ibm-granite/granite-vision-5.0-4b-GGUF:Q4_K_M",
+                    "digest": "d5",
+                    "size": 2_099_508_800,
+                    "details": {"family": "granite"},
+                },
             ]
         }
         fake_shows = {
@@ -771,16 +777,27 @@ def test_hybrid_crop_specialist_detection_cropping_and_routes() -> None:
             "custom-embed:v1": {"capabilities": ["embedding"]},
             "qwen3.5:0.8b-mlx": {"capabilities": ["completion", "vision", "thinking"]},
         }
+        corrupt_mmproj_err = _json_mod.dumps(
+            {
+                "error": 'read mmproj metadata "/blobs/sha256-504d": read GGUF metadata "/blobs/sha256-504d": unsupported file type [123 34 109 101]'
+            }
+        ).encode("utf-8")
 
         def _fake_ollama_open(req, timeout=None):
+            import urllib.error as _urlerr
+
             url = req.full_url
             if url.endswith("/api/tags"):
                 return _FakeJsonResp(fake_tags)
             if url.endswith("/api/show"):
                 mname = _json_mod.loads(req.data.decode("utf-8"))["model"]
+                if "granite-vision-5.0" in mname:
+                    raise _urlerr.HTTPError(url, 500, "Internal Server Error", {}, _io.BytesIO(corrupt_mmproj_err))
                 return _FakeJsonResp(fake_shows.get(mname, {}))
             body_dict = _json_mod.loads(req.data.decode("utf-8"))
             captured_chat_bodies.append(body_dict)
+            if "granite-vision-5.0" in str(body_dict.get("model")):
+                raise _urlerr.HTTPError(url, 500, "Internal Server Error", {}, _io.BytesIO(corrupt_mmproj_err))
             if "glm-ocr" in str(body_dict.get("model")):
                 return _FakeJsonResp({"message": {"content": "Formula Recognition: x^2 + y^2 = r^2"}})
             return _FakeJsonResp({"message": {"content": "<think>ignore</think>\\int_0^1 x\\,dx ="}})
@@ -790,15 +807,34 @@ def test_hybrid_crop_specialist_detection_cropping_and_routes() -> None:
             vm_ids = [m["id"] for m in vms]
             assert "glm-ocr:latest" in vm_ids and "gemma4:e2b" in vm_ids, vm_ids
             assert "llama3.2:1b" not in vm_ids and "custom-embed:v1" not in vm_ids, vm_ids
+            assert "hf.co/ibm-granite/granite-vision-5.0-4b-GGUF:Q4_K_M" not in vm_ids, vm_ids
             glm_entry = next(m for m in vms if m["id"] == "glm-ocr:latest")
             assert glm_entry["is_ocr_specialist"] is True
+
+            broken_ms = a11y_mod.detect_broken_ollama_models()
+            assert len(broken_ms) == 1
+            assert broken_ms[0]["id"] == "hf.co/ibm-granite/granite-vision-5.0-4b-GGUF:Q4_K_M"
+            assert "mmproj" in broken_ms[0]["error"] and "Modelfile" in broken_ms[0]["error"]
 
             rag_m = detect_local_rag_models()
             chat_ids = [m["id"] for m in rag_m["chat_models"]]
             emb_ids = [m["id"] for m in rag_m["embed_models"]]
             assert "gemma4:e2b" in chat_ids and "llama3.2:1b" in chat_ids, chat_ids
             assert "glm-ocr:latest" not in chat_ids, chat_ids
+            assert "hf.co/ibm-granite/granite-vision-5.0-4b-GGUF:Q4_K_M" not in chat_ids, chat_ids
             assert "custom-embed:v1" in emb_ids, emb_ids
+
+            # 3) Corrupt model with raise_on_error=True surfaces actionable HTTP 500 mmproj diagnostic
+            try:
+                crop_specialist.transcribe_crop_with_ollama(
+                    crop_im,
+                    label="formula",
+                    model="hf.co/ibm-granite/granite-vision-5.0-4b-GGUF:Q4_K_M",
+                    raise_on_error=True,
+                )
+                raise AssertionError("Expected RuntimeError for corrupt mmproj HTTP 500")
+            except RuntimeError as exc_err:
+                assert "HTTP 500" in str(exc_err) and "mmproj" in str(exc_err), str(exc_err)
 
             # 1) Thinking VLM (qwen3.5): includes think=False + verbatim non-solving system prompt
             out_tex, used_m = crop_specialist.transcribe_crop_with_ollama(
@@ -873,6 +909,19 @@ def test_hybrid_crop_specialist_detection_cropping_and_routes() -> None:
             assert rr_body["text"] == "Verified Crop Text"
             assert rr_body["model_used"] == "qwen3.5:0.8b-mlx"
             assert rr_body["crop_data_uri"].startswith("data:image/png;base64,")
+
+            # Verify /reread-crop surfaces real RuntimeError details as HTTP 503
+            with patch.object(
+                conv_module,
+                "transcribe_crop_with_ollama",
+                side_effect=RuntimeError("Ollama model 'broken:tag' failed (HTTP 500): invalid mmproj"),
+            ):
+                rr_fail = client.post(
+                    f"/api/jobs/{jid}/reread-crop",
+                    json={"refs": [first_ref], "label": "text", "model": "broken:tag"},
+                )
+            assert rr_fail.status_code == 503
+            assert "invalid mmproj" in rr_fail.json()["detail"]
         finally:
             app_module.service = orig_service
 

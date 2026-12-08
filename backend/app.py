@@ -17,7 +17,7 @@ from pydantic import BaseModel
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
 
-from backend.accessibility import detect_local_vision_models  # noqa: E402
+from backend.accessibility import detect_broken_ollama_models, detect_local_vision_models  # noqa: E402
 from backend.converter import (  # noqa: E402
     SUPPORTED_EXTENSIONS,
     ConversionConfig,
@@ -148,10 +148,12 @@ async def get_info() -> dict[str, Any]:
         asyncio.to_thread(detect_local_vision_models),
         asyncio.to_thread(detect_local_rag_models),
     )
+    broken_ollama_models = await asyncio.to_thread(detect_broken_ollama_models)
     return {
         "hardware": service.hardware,
         "pipelines": list_pipelines(service.hardware, service.models_dir),
         "vision_models": vision_models,
+        "broken_ollama_models": broken_ollama_models,
         "rag_models": rag_models,
         "supported_extensions": sorted(SUPPORTED_EXTENSIONS),
         "loaded_pipeline": str(service._cached_key[0]) if service._cached_key else None,
