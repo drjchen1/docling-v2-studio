@@ -22,7 +22,7 @@ from docling_core.types.doc.document import (
     TextItem,
     TitleItem,
 )
-from PIL import Image
+from PIL import Image, ImageOps
 
 from backend.accessibility import (
     _check_latex_balance,
@@ -68,6 +68,9 @@ def pick_best_crop_vlm(requested: str = "auto") -> str | None:
         "qwen3.5:0.8b",
         "glm-ocr",
         "glmocr",
+        "lightonocr",
+        "lighton-ocr",
+        "moon-ocr",
         "qwen3.5:4b",
         "gemma4",
         "qwen3-vl:4b",
@@ -83,6 +86,11 @@ def pick_best_crop_vlm(requested: str = "auto") -> str | None:
 def is_glm_ocr_model(model_name: str) -> bool:
     """Return True if the chosen model is a GLM-OCR variant expecting strict task prefixes."""
     return bool(re.search(r"glm-?ocr", (model_name or "").lower()))
+
+
+def is_lighton_ocr_model(model_name: str) -> bool:
+    """Return True if the chosen model is a LightOnOCR / Moon-OCR variant expecting an empty prompt."""
+    return bool(re.search(r"lighton-?ocr|moon-?ocr", (model_name or "").lower()))
 
 
 def detect_suspicious_blocks(doc: DoclingDocument) -> list[dict[str, Any]]:
@@ -308,8 +316,11 @@ def transcribe_crop_with_ollama(
             )
         return None, None
 
+    lighton_mode = is_lighton_ocr_model(resolved_model)
+    send_img = ImageOps.expand(crop_img, border=18, fill="white") if lighton_mode else crop_img
+
     buf = BytesIO()
-    crop_img.save(buf, format="PNG")
+    send_img.save(buf, format="PNG")
     b64 = base64.b64encode(buf.getvalue()).decode("ascii")
 
     if is_glm_ocr_model(resolved_model):
@@ -331,6 +342,20 @@ def transcribe_crop_with_ollama(
             "temperature": 0.0,
             "num_predict": 380,
             "repeat_penalty": 1.12,
+        }
+    elif lighton_mode:
+        # LightOnOCR-3 is trained strictly on an empty user prompt ("") for pure Markdown + LaTeX transcription
+        messages = [
+            {
+                "role": "user",
+                "content": "",
+                "images": [b64],
+            }
+        ]
+        options = {
+            "temperature": 0.0,
+            "num_predict": 420,
+            "repeat_penalty": 1.1,
         }
     else:
         if label == "formula":

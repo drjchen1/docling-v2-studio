@@ -800,6 +800,7 @@ def test_hybrid_crop_specialist_detection_cropping_and_routes() -> None:
         fake_tags = {
             "models": [
                 {"name": "glm-ocr:latest", "digest": "d1", "size": 1_000_000_000, "details": {"family": "glmocr"}},
+                {"name": "maternion/LightOnOCR-3:0.8b", "digest": "d6", "size": 1_100_000_000, "details": {"family": "qwen35"}},
                 {"name": "gemma4:e2b", "digest": "d2", "size": 2_400_000_000, "details": {"family": "gemma4"}},
                 {"name": "llama3.2:1b", "digest": "d3", "size": 1_200_000_000, "details": {"family": "llama"}},
                 {"name": "custom-embed:v1", "digest": "d4", "size": 300_000_000, "details": {"family": "bert"}},
@@ -813,6 +814,7 @@ def test_hybrid_crop_specialist_detection_cropping_and_routes() -> None:
         }
         fake_shows = {
             "glm-ocr:latest": {"capabilities": ["completion", "vision"]},
+            "maternion/LightOnOCR-3:0.8b": {"capabilities": ["completion", "vision", "thinking"]},
             "gemma4:e2b": {"capabilities": ["completion", "vision"]},
             "llama3.2:1b": {"capabilities": ["completion"]},
             "custom-embed:v1": {"capabilities": ["embedding"]},
@@ -841,16 +843,21 @@ def test_hybrid_crop_specialist_detection_cropping_and_routes() -> None:
                 raise _urlerr.HTTPError(url, 500, "Internal Server Error", {}, _io.BytesIO(corrupt_mmproj_err))
             if "glm-ocr" in str(body_dict.get("model")):
                 return _FakeJsonResp({"message": {"content": "Formula Recognition: x^2 + y^2 = r^2"}})
+            if "lightonocr" in str(body_dict.get("model")).lower():
+                return _FakeJsonResp({"message": {"content": "$$\\frac{dy}{dx} + 2y = e^{-x}$$"}})
             return _FakeJsonResp({"message": {"content": "<think>ignore</think>\\int_0^1 x\\,dx ="}})
 
         with patch.object(crop_specialist._LOCAL_OPENER, "open", side_effect=_fake_ollama_open):
             vms = a11y_mod.detect_local_vision_models()
             vm_ids = [m["id"] for m in vms]
             assert "glm-ocr:latest" in vm_ids and "gemma4:e2b" in vm_ids, vm_ids
+            assert "maternion/LightOnOCR-3:0.8b" in vm_ids, vm_ids
             assert "llama3.2:1b" not in vm_ids and "custom-embed:v1" not in vm_ids, vm_ids
             assert "hf.co/ibm-granite/granite-vision-5.0-4b-GGUF:Q4_K_M" not in vm_ids, vm_ids
             glm_entry = next(m for m in vms if m["id"] == "glm-ocr:latest")
             assert glm_entry["is_ocr_specialist"] is True
+            lighton_entry = next(m for m in vms if m["id"] == "maternion/LightOnOCR-3:0.8b")
+            assert lighton_entry["is_ocr_specialist"] is True
 
             broken_ms = a11y_mod.detect_broken_ollama_models()
             assert len(broken_ms) == 1
@@ -862,6 +869,7 @@ def test_hybrid_crop_specialist_detection_cropping_and_routes() -> None:
             emb_ids = [m["id"] for m in rag_m["embed_models"]]
             assert "gemma4:e2b" in chat_ids and "llama3.2:1b" in chat_ids, chat_ids
             assert "glm-ocr:latest" not in chat_ids, chat_ids
+            assert "maternion/LightOnOCR-3:0.8b" not in chat_ids, chat_ids
             assert "hf.co/ibm-granite/granite-vision-5.0-4b-GGUF:Q4_K_M" not in chat_ids, chat_ids
             assert "custom-embed:v1" in emb_ids, emb_ids
 
@@ -900,6 +908,18 @@ def test_hybrid_crop_specialist_detection_cropping_and_routes() -> None:
             assert glm_body["messages"][0]["role"] == "user"
             assert glm_body["messages"][0]["content"] == "Formula Recognition:"
             assert glm_body["options"]["repeat_penalty"] == 1.12
+
+            # 4) LightOnOCR-3 pure OCR decoder: sends empty user prompt "", think=False, and unwraps $$...$$
+            lo_tex, lo_used = crop_specialist.transcribe_crop_with_ollama(
+                crop_im, label="formula", model="maternion/LightOnOCR-3:0.8b"
+            )
+            assert lo_tex == r"\frac{dy}{dx} + 2y = e^{-x}", lo_tex
+            assert lo_used == "maternion/LightOnOCR-3:0.8b"
+            lo_body = captured_chat_bodies[-1]
+            assert lo_body.get("think") is False
+            assert len(lo_body["messages"]) == 1
+            assert lo_body["messages"][0]["role"] == "user"
+            assert lo_body["messages"][0]["content"] == ""
         a11y_mod._OLLAMA_SHOW_CACHE.clear()
 
         # Also test FastAPI /reread-crop and /hybrid-refine routes end-to-end

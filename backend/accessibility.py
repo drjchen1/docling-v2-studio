@@ -75,6 +75,8 @@ _VISION_MODEL_HINTS = (
     "got-ocr",
     "olmocr",
     "lightonocr",
+    "lighton-ocr",
+    "moon-ocr",
     "granite-vision",
     "granite3.2-vision",
     "gemma4",
@@ -86,7 +88,7 @@ _VISION_MODEL_HINTS = (
 )
 
 _PURE_OCR_MODEL_RE = re.compile(
-    r"(?:^|[-_:/])(?:glm-?ocr|paddleocr|ovisocr|got-?ocr|olmocr|dots[-_.]?ocr|lightonocr)\b",
+    r"(?:^|[-_:/])(?:glm-?ocr|paddleocr|ovisocr|got-?ocr|olmocr|dots[-_.]?ocr|lighton-?ocr(?:-?\d+)?|moon-?ocr)\b",
     re.IGNORECASE,
 )
 
@@ -200,7 +202,7 @@ def model_supports_thinking(model_name: str) -> bool:
     if caps:
         return "thinking" in caps
     low = (model_name or "").lower()
-    return any(h in low for h in ("qwen3", "deepseek-r1", "qwq", "cogito"))
+    return any(h in low for h in ("qwen3", "deepseek-r1", "qwq", "cogito", "lightonocr-3", "lighton-ocr-3", "moon-ocr"))
 
 _CLICHE_ALT_PREFIX_RE = re.compile(
     r"^(?:an?\s+)?(?:image|picture|photo|photograph|graphic|screenshot|drawing|illustration)\s+(?:of|showing|depicting)\s+",

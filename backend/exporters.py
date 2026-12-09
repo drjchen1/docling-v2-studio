@@ -379,13 +379,15 @@ def _render_table_html(item: TableItem, doc: DoclingDocument, table_num: int = 1
 
 
 def _clean_latex_formula(raw: str) -> str:
-    """Strip outer $$ / \\[ \\] delimiters so MathJax delimiters are never doubled."""
+    """Strip outer $$ / \\[ \\] / \\( \\) / $ delimiters so MathJax delimiters are never doubled."""
     text = raw.strip()
-    if text.startswith("$$") and text.endswith("$$") and len(text) >= 4:
+    if text.startswith("$$") and text.endswith("$$") and len(text) >= 4 and "$$" not in text[2:-2]:
         text = text[2:-2].strip()
-    elif text.startswith(r"\[") and text.endswith(r"\]") and len(text) >= 4:
+    elif text.startswith(r"\[") and text.endswith(r"\]") and len(text) >= 4 and r"\[" not in text[2:-2]:
         text = text[2:-2].strip()
-    elif text.startswith("$") and text.endswith("$") and len(text) >= 2:
+    elif text.startswith(r"\(") and text.endswith(r"\)") and len(text) >= 4 and r"\(" not in text[2:-2]:
+        text = text[2:-2].strip()
+    elif text.startswith("$") and text.endswith("$") and len(text) >= 2 and "$" not in text[1:-1]:
         text = text[1:-1].strip()
     return text
 
